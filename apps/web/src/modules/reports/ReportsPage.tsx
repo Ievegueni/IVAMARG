@@ -1,6 +1,7 @@
 import { formatDate, formatDateTime, formatKz } from '@ivamarg/shared';
 import { Printer } from 'lucide-react';
 import { useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { useAuth } from '../../app/auth';
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Table, Td } from '../../components/ui';
@@ -52,7 +53,8 @@ export function ReportsPage() {
   const types = useApi<{ type: string; label: string }[]>('/reports/types');
   const lines = useBusinessLines();
   const users = useUserOptions();
-  const [f, setF] = useState({ type: 'production', from: monthStartDate(), to: localDate(), businessLineId: '', userId: '' });
+  const [params] = useSearchParams();
+  const [f, setF] = useState({ type: params.get('tipo') || 'production', from: monthStartDate(), to: localDate(), businessLineId: '', userId: '' });
   const q = toQuery({ from: `${f.from}T00:00:00+01:00`, to: `${f.to}T23:59:59.999+01:00`, businessLineId: f.businessLineId, userId: f.userId });
   const data = useApi<Report>(`/reports/data/${f.type}${q}`);
   const kpis = useApi<Kpi[]>(`/reports/kpis${q}`);

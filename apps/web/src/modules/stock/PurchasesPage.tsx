@@ -136,6 +136,11 @@ export function PurchaseDetailPage() {
               <Field label="Custo unit. (Kz)"><Input type="number" min={0} step={1} required disabled={!editable} value={l.unitCost} onChange={(e) => setLine(i, { unitCost: e.target.value })} /></Field>
               <div className="pb-2 text-right text-sm">{formatKz(Math.round(Number(l.quantity || 0) * Number(l.unitCost || 0)))}</div>
               {editable && <Button type="button" variant="secondary" disabled={lines.length === 1} onClick={() => setLines(lines.filter((_, j) => j !== i))}>✕</Button>}
+              {editable && l.item && (
+                <div className="sm:col-span-5">
+                  <SupplierPrices itemId={l.item.id} current={supplier?.id} onPick={(s) => { setLine(i, { unitCost: String(s.lastCost) }); if (!supplier) setSupplier({ id: s.supplierId, label: s.name }); }} />
+                </div>
+              )}
             </div>
           ))}
           <div className="flex items-center justify-between pt-2">
@@ -152,5 +157,25 @@ export function PurchaseDetailPage() {
       )}
       {modal === 'cancel' && p && <ConfirmModal title="Cancelar compra" danger onClose={() => setModal(null)} onConfirm={async () => { await api(`/stock/purchases/${p.id}/cancel`, { method: 'POST' }); res.reload(); }} />}
     </>
+  );
+}
+
+type SupplierPrice = { supplierId: string; name: string; lastCost: number; minCost: number; lastDate: string; purchases: number };
+
+/** Fornecedores do artigo com o último preço (mais barato primeiro); clicar usa o preço e, sem fornecedor escolhido, o fornecedor. */
+function SupplierPrices({ itemId, current, onPick }: { itemId: string; current?: string; onPick: (s: SupplierPrice) => void }) {
+  const res = useApi<SupplierPrice[]>(`/stock/items/${itemId}/suppliers`);
+  if (!res.data) return null;
+  if (!res.data.length) return <p className="text-xs text-slate-500">Sem compras anteriores deste artigo.</p>;
+  return (
+    <div className="flex flex-wrap gap-2 text-xs">
+      {res.data.map((s, i) => (
+        <button key={s.supplierId} type="button" onClick={() => onPick(s)}
+          className={`cursor-pointer rounded-lg border px-2.5 py-1.5 text-left hover:border-brand-500 ${s.supplierId === current ? 'border-brand-500 bg-brand-50' : 'border-slate-200 bg-white'}`}>
+          <div className="font-medium">{s.name}{i === 0 && res.data!.length > 1 && <span className="ml-1 text-green-700">· mais barato</span>}</div>
+          <div className="text-slate-500">{formatKz(s.lastCost)} em {formatDate(s.lastDate)}{s.minCost < s.lastCost && ` · mín. ${formatKz(s.minCost)}`} · {s.purchases} compra(s)</div>
+        </button>
+      ))}
+    </div>
   );
 }

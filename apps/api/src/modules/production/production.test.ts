@@ -50,6 +50,9 @@ describe('stock', () => {
     expect(Number(item.avgCost)).toBe(1200); // (100×1000 + 50×1600) / 150
     expect(await level(it.id)).toEqual({ onHand: 150, reserved: 0 });
     expect((await prod.call('POST', `/stock/purchases/${p.id}/receive`)).body.error.code).toBe('INVALID_STATUS');
+    // Fornecedores do artigo com o último preço, mais barato primeiro.
+    const sup = (await prod.call('GET', `/stock/items/${it.id}/suppliers`)).body;
+    expect(sup.map((x: { lastCost: number; purchases: number }) => [x.lastCost, x.purchases])).toEqual([[1000, 1], [1600, 1]]);
   });
 
   it('saída e transferência não podem exceder o disponível; ajuste exige motivo', async () => {

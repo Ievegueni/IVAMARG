@@ -76,6 +76,7 @@ const settings = [
   { key: 'hr.biometricDevices', value: ['Principal'], label: 'RH: relógios biométricos', description: 'Nomes dos relógios (pontos de marcação), separados por vírgula. Cada trabalhador tem o seu n.º em cada relógio.' },
   { key: 'hr.payslipMessage', value: 'Olá {{primeiro_nome}}, o seu recibo de salário de {{mes}} ({{valor}}) está disponível: {{link}} {{empresa}}', label: 'RH: mensagem do recibo de salário', description: 'Enviada ao clicar em "Enviar recibo" (SMS se activo, senão email). O link é válido 7 dias. Variáveis: {{nome}}, {{primeiro_nome}}, {{mes}}, {{valor}}, {{link}}, {{empresa}}.' },
   { key: 'auth.idleMinutes', value: 30, label: 'Sessão: logout automático (minutos sem uso)', description: 'Termina a sessão depois deste tempo sem actividade (aviso 1 minuto antes). 0 = desligado.' },
+  { key: 'finance.expenseAutoApprove', value: 0, label: 'Despesas: aprovação automática até (Kz)', description: 'Despesas lançadas à mão abaixo deste valor ficam logo aprovadas; as restantes esperam aprovação de quem tem "Aprovar" no Financeiro. 0 = todas precisam de aprovação.' },
   { key: 'orders.sizes', value: ['XS', 'S', 'M', 'L', 'XL', 'XXL', '3XL'], label: 'Tamanhos (grelha de encomendas)', description: 'Separados por vírgula.' },
 ];
 for (const s of settings) await prisma.setting.upsert({ where: { key: s.key }, update: {}, create: s });

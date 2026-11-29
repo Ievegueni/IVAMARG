@@ -24,7 +24,7 @@ export function FinancePage() {
     can('finance.viewAll') && ['entries', 'Receitas e despesas'],
     ['commissions', 'Comissões'],
   ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'entries' | 'commissions', string][]);
-  const [tab, setTab] = useState(params.get('status') ? 'receivables' : tabs[0][0]);
+  const [tab, setTab] = useState(tabs.find((t) => t[0] === params.get('tab'))?.[0] ?? (params.get('status') ? 'receivables' : tabs[0][0]));
   return (
     <>
       <PageHeader title="Financeiro" />
@@ -32,7 +32,7 @@ export function FinancePage() {
       {tab === 'dash' && <FinanceDash />}
       {tab === 'receivables' && <Receivables initialStatus={params.get('status') ?? 'OPEN_ALL'} />}
       {tab === 'payables' && <Payables />}
-      {tab === 'entries' && <Entries />}
+      {tab === 'entries' && <Entries pendingOnly={!!params.get('pendentes')} />}
       {tab === 'commissions' && <Commissions />}
     </>
   );
@@ -425,14 +425,16 @@ function PayableModal({ id, onClose, onChanged }: { id: string; onClose: () => v
   );
 }
 
-type Entry = { id: string; type: 'INCOME' | 'EXPENSE'; amount: number; date: string; description: string; paymentId: string | null; supplierPaymentId: string | null; category: { name: string }; businessLineId: string | null };
-function Entries() {
+type Entry = { id: string; type: 'INCOME' | 'EXPENSE'; amount: number; date: string; description: string; paymentId: string | null; supplierPaymentId: string | null; salaryPaymentId: string | null; salaryLoanId: string | null; category: { name: string }; businessLineId: string | null; status: 'PENDING' | 'APPROVED' | 'REJECTED'; decisionNote: string | null };
+const ENTRY_STATUS = { PENDING: 'Por aprovar', APPROVED: 'Aprovada', REJECTED: 'Rejeitada' } as const;
+function Entries({ pendingOnly }: { pendingOnly: boolean }) {
   const { can } = useAuth();
   const lines = useBusinessLines();
   const cats = useApi<{ id: string; name: string; type: string; active: boolean }[]>('/finance/categories');
   const [page, setPage] = useState(1);
   const monthStart = monthStartDate();
-  const [f, setF] = useState({ type: '', from: monthStart, to: localDate(), businessLineId: '' });
+  const [f, setF] = useState(pendingOnly ? { type: 'EXPENSE', status: 'PENDING', from: '', to: '', businessLineId: '' } : { type: '', status: '', from: monthStart, to: localDate(), businessLineId: '' });
+  const [rejecting, setRejecting] = useState<Entry | null>(null);
   const list = useApi<Page<Entry> & { totals: { income: number; expense: number; net: number } }>(`/finance/entries${toQuery({ page, ...f, from: f.from && `${f.from}T00:00:00Z`, to: f.to && `${f.to}T00:00:00Z` })}`);
   const [form, setForm] = useState({ type: 'EXPENSE', categoryId: '', amount: '', date: localDate(), description: '', businessLineId: '' });
   const [error, setError] = useState('');
@@ -442,7 +444,7 @@ function Entries() {
     try {
       await api('/finance/entries', { method: 'POST', body: form });
       setForm({ ...form, amount: '', description: '' });
-      setError('');
+      setError(form.type === 'EXPENSE' && !can('finance.approve') ? 'Despesa registada: fica por aprovar e só conta nos totais depois de aprovada.' : '');
       list.reload();
     } catch (err) {
       setError(errMsg(err));
@@ -450,8 +452,9 @@ function Entries() {
   };
   return (
     <div className="space-y-4">
-      <div className="grid gap-3 sm:grid-cols-4">
+      <div className="grid gap-3 sm:grid-cols-5">
         <Select value={f.type} onChange={set('type')}><option value="">Receitas e despesas</option><option value="INCOME">Receitas</option><option value="EXPENSE">Despesas</option></Select>
+        <Select value={f.status} onChange={set('status')}><option value="">Todos os estados</option>{Object.entries(ENTRY_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
         <Input type="date" value={f.from} onChange={set('from')} />
         <Input type="date" value={f.to} onChange={set('to')} />
         <Select value={f.businessLineId} onChange={set('businessLineId')}><option value="">Todas as linhas</option>{lines.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select>
@@ -459,7 +462,7 @@ function Entries() {
       {list.data && (
         <div className="grid gap-4 sm:grid-cols-3">
           <Card className="p-4"><div className="text-xs text-slate-500">Receitas</div><div className="text-xl font-semibold">{formatKz(list.data.totals.income)}</div></Card>
-          <Card className="p-4"><div className="text-xs text-slate-500">Despesas</div><div className="text-xl font-semibold">{formatKz(list.data.totals.expense)}</div></Card>
+          <Card className="p-4"><div className="text-xs text-slate-500">Despesas (aprovadas)</div><div className="text-xl font-semibold">{formatKz(list.data.totals.expense)}</div></Card>
           <Card className="p-4"><div className="text-xs text-slate-500">Resultado</div><div className={`text-xl font-semibold ${list.data.totals.net < 0 ? 'text-red-700' : ''}`}>{formatKz(list.data.totals.net)}</div></Card>
         </div>
       )}
@@ -478,17 +481,28 @@ function Entries() {
         </Card>
       )}
       <Card>
-        <Table head={['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor']} empty={list.data?.items.length === 0}>
+        <Table head={['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Estado', '']} empty={list.data?.items.length === 0}>
           {list.data?.items.map((e) => (
-            <tr key={e.id}>
+            <tr key={e.id} className={e.status === 'REJECTED' ? 'text-slate-400' : ''}>
               <Td>{formatDate(e.date)}</Td><Td>{e.type === 'INCOME' ? <Badge tone="green">Receita</Badge> : <Badge tone="red">Despesa</Badge>}</Td>
-              <Td>{e.category.name}</Td><Td>{e.description}{(e.paymentId || e.supplierPaymentId) && <span className="ml-1 text-xs text-slate-400">(automático)</span>}</Td>
+              <Td>{e.category.name}</Td><Td>{e.description}{(e.paymentId || e.supplierPaymentId || e.salaryPaymentId || e.salaryLoanId) && <span className="ml-1 text-xs text-slate-400">(automático)</span>}{e.decisionNote && <div className="text-xs text-slate-500">{e.decisionNote}</div>}</Td>
               <Td className="text-right">{formatKz(e.amount)}</Td>
+              <Td>{e.status !== 'APPROVED' && <Badge tone={e.status === 'PENDING' ? 'amber' : 'red'}>{ENTRY_STATUS[e.status]}</Badge>}</Td>
+              <Td className="whitespace-nowrap">
+                {can('finance.approve') && e.status === 'PENDING' && (
+                  <div className="flex gap-2">
+                    <Button className="min-h-8 px-3 py-1" onClick={async () => { try { await api(`/finance/entries/${e.id}/decision`, { method: 'POST', body: { status: 'APPROVED' } }); list.reload(); } catch (err) { setError(errMsg(err)); } }}>Aprovar</Button>
+                    <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setRejecting(e)}>Rejeitar</Button>
+                  </div>
+                )}
+              </Td>
             </tr>
           ))}
         </Table>
         {list.data && <Pagination {...list.data} onPage={setPage} />}
       </Card>
+      {rejecting && <ConfirmModal danger title="Rejeitar despesa" label="Motivo" required onClose={() => setRejecting(null)}
+        onConfirm={async (note) => { await api(`/finance/entries/${rejecting.id}/decision`, { method: 'POST', body: { status: 'REJECTED', note } }); list.reload(); }} />}
     </div>
   );
 }

@@ -40,12 +40,13 @@ export async function list(k: Kind, q: ListQuery & { status?: string; clientId?:
 export async function costs(k: Kind, id: string) {
   const [moves, expenses] = await Promise.all([
     prisma.stockMovement.findMany({ where: { sourceType: SOURCE[k], sourceId: id, type: 'OUT' }, include: { item: { select: { code: true, name: true, unit: true } } }, orderBy: { createdAt: 'asc' } }),
-    prisma.financialEntry.findMany({ where: { deletedAt: null, type: 'EXPENSE', entity: k, entityId: id }, include: { category: { select: { name: true } } }, orderBy: { date: 'asc' } }),
+    prisma.financialEntry.findMany({ where: { deletedAt: null, status: { not: 'REJECTED' }, type: 'EXPENSE', entity: k, entityId: id }, include: { category: { select: { name: true } } }, orderBy: { date: 'asc' } }),
   ]);
   const materials = moves.map((m) => ({ id: m.id, date: m.createdAt, code: m.item.code, name: m.item.name, unit: m.item.unit, quantity: Number(m.quantity), cost: Math.round(Number(m.quantity) * Number(m.unitCost ?? 0)), notes: m.notes }));
   const materialCost = materials.reduce((s, m) => s + m.cost, 0);
-  const expenseCost = expenses.reduce((s, e) => s + e.amount, 0);
-  return { materials, expenses: expenses.map((e) => ({ id: e.id, date: e.date, category: e.category.name, description: e.description, amount: e.amount })), materialCost, expenseCost, total: materialCost + expenseCost };
+  // Despesas por aprovar aparecem na lista mas só as aprovadas contam no custo real.
+  const expenseCost = expenses.filter((e) => e.status === 'APPROVED').reduce((s, e) => s + e.amount, 0);
+  return { materials, expenses: expenses.map((e) => ({ id: e.id, date: e.date, category: e.category.name, description: e.description, amount: e.amount, status: e.status })), materialCost, expenseCost, total: materialCost + expenseCost };
 }
 
 export async function get(k: Kind, id: string) {

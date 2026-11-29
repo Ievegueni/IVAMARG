@@ -1,9 +1,11 @@
-import { commissionRuleSchema, entrySchema, listQuerySchema, payableSchema, paymentSchema, periodSchema, receivableSchema, supplierSchema } from '@ivamarg/shared';
+import { formatKz, hasPermission, commissionRuleSchema, entrySchema, listQuerySchema, payableSchema, paymentSchema, periodSchema, receivableSchema, supplierSchema } from '@ivamarg/shared';
 import type { Prisma } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
-import { notFound } from '../../lib/errors';
+import { AppError, notFound } from '../../lib/errors';
+import { notify, usersWithPermission } from '../../lib/notify';
+import { getSetting } from '../../lib/settings';
 import { pageArgs, pageResult } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { getClient } from '../clients/service';
@@ -55,10 +57,11 @@ export async function financeRoutes(app: FastifyInstance) {
 
   // ── Receitas e despesas ──
   app.get('/entries', all, async (req) => {
-    const q = listQuerySchema.extend({ type: z.string().optional(), categoryId: z.string().optional(), businessLineId: z.string().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), entity: z.string().optional(), entityId: z.string().optional() }).parse(req.query);
+    const q = listQuerySchema.extend({ type: z.string().optional(), status: z.string().optional(), categoryId: z.string().optional(), businessLineId: z.string().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), entity: z.string().optional(), entityId: z.string().optional() }).parse(req.query);
     const where: Prisma.FinancialEntryWhereInput = {
       deletedAt: null,
       ...(q.type && { type: q.type }),
+      ...(q.status && { status: q.status }),
       ...(q.categoryId && { categoryId: q.categoryId }),
       ...(q.businessLineId && { businessLineId: q.businessLineId }),
       ...(q.entity && q.entityId && { entity: q.entity, entityId: q.entityId }),
@@ -68,15 +71,33 @@ export async function financeRoutes(app: FastifyInstance) {
     const [items, total, byType] = await Promise.all([
       prisma.financialEntry.findMany({ where, include: { category: { select: { name: true } } }, ...pageArgs(q, ['date', 'amount'], { date: 'desc' }) }),
       prisma.financialEntry.count({ where }),
-      prisma.financialEntry.groupBy({ by: ['type'], where, _sum: { amount: true } }),
+      prisma.financialEntry.groupBy({ by: ['type'], where: { ...where, status: 'APPROVED' }, _sum: { amount: true } }),
     ]);
     const sum = (t: string) => byType.find((b) => b.type === t)?._sum.amount ?? 0;
     return { ...pageResult(items, total, q), totals: { income: sum('INCOME'), expense: sum('EXPENSE'), net: sum('INCOME') - sum('EXPENSE') } };
   });
+  // Despesas manuais esperam aprovação (excepto abaixo do limite automático ou lançadas por quem aprova).
   app.post('/entries', create, async (req) => {
-    const e = await prisma.financialEntry.create({ data: { ...entrySchema.parse(req.body), createdById: req.currentUser!.id } });
+    const d = entrySchema.parse(req.body);
+    const u = req.currentUser!;
+    const auto = d.type !== 'EXPENSE' || hasPermission(u, 'finance.approve') || d.amount < (await getSetting('finance.expenseAutoApprove', 0));
+    const e = await prisma.financialEntry.create({ data: { ...d, createdById: u.id, ...(auto ? d.type === 'EXPENSE' && { decidedById: u.id, decidedAt: new Date() } : { status: 'PENDING' }) }, include: { category: { select: { name: true } } } });
     await audit(ctxOf(req), { entity: 'FinancialEntry', entityId: e.id, action: 'create', after: e });
+    if (e.status === 'PENDING')
+      await notify((await usersWithPermission('finance.approve')).filter((id) => id !== u.id), { title: `Despesa para aprovar: ${formatKz(e.amount)}`, body: `${e.category.name} · ${e.description} (por ${u.name})`, link: '/financeiro?tab=entries&pendentes=1' });
     return e;
+  });
+  app.post<Id>('/entries/:id/decision', { preHandler: app.guard('finance.approve') }, async (req) => {
+    const b = z.object({ status: z.enum(['APPROVED', 'REJECTED']), note: z.string().trim().optional().nullable().transform((v) => v || null) }).parse(req.body);
+    if (b.status === 'REJECTED' && !b.note) throw new AppError(422, 'NOTE_REQUIRED', 'Indique o motivo da rejeição');
+    const before = await prisma.financialEntry.findFirst({ where: { id: req.params.id, deletedAt: null } });
+    if (!before) throw notFound('Despesa');
+    if (before.status !== 'PENDING') throw new AppError(409, 'INVALID_STATE', 'Esta despesa já foi decidida');
+    const after = await prisma.financialEntry.update({ where: { id: before.id }, data: { status: b.status, decisionNote: b.note, decidedById: req.currentUser!.id, decidedAt: new Date() } });
+    await audit(ctxOf(req), { entity: 'FinancialEntry', entityId: before.id, action: b.status === 'APPROVED' ? 'approve' : 'reject', before, after });
+    if (before.createdById && before.createdById !== req.currentUser!.id)
+      await notify([before.createdById], { title: `Despesa ${b.status === 'APPROVED' ? 'aprovada' : 'rejeitada'}: ${formatKz(before.amount)}`, body: [before.description, b.note].filter(Boolean).join(' · '), link: '/financeiro?tab=entries' });
+    return after;
   });
   app.patch<Id>('/entries/:id', { preHandler: app.guard('finance.edit') }, async (req) => {
     const before = await prisma.financialEntry.findFirst({ where: { id: req.params.id, deletedAt: null, paymentId: null, supplierPaymentId: null, salaryPaymentId: null } });
@@ -137,7 +158,7 @@ export async function financeRoutes(app: FastifyInstance) {
       else aging.over90 += bal;
     }
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
-    const month = await prisma.financialEntry.groupBy({ by: ['type'], where: { deletedAt: null, date: { gte: monthStart } }, _sum: { amount: true } });
+    const month = await prisma.financialEntry.groupBy({ by: ['type'], where: { deletedAt: null, status: 'APPROVED', date: { gte: monthStart } }, _sum: { amount: true } });
     const payables = await prisma.payable.findMany({ where: { deletedAt: null, paid: { lt: prisma.payable.fields.amount } }, select: { amount: true, paid: true, dueDate: true } });
     const today = new Date(now.toISOString().slice(0, 10));
     const commissions = await prisma.commission.groupBy({ by: ['status'], _sum: { amount: true } });

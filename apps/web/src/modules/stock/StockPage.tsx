@@ -38,7 +38,10 @@ export function StockPage() {
 
   return (
     <>
-      <PageHeader title="Stock" actions={can('stock.create') && <div className="flex gap-2"><Link to="/stock/importar"><Button variant="secondary">Importar</Button></Link><Button onClick={() => setEditing('new')}>Novo artigo</Button></div>} />
+      <PageHeader title="Stock" actions={<div className="flex gap-2">
+        {can('reports.view') && <Link to="/relatorios?tipo=inventory"><Button variant="secondary">Inventário geral</Button></Link>}
+        {can('stock.create') && <><Link to="/stock/importar"><Button variant="secondary">Importar</Button></Link><Button onClick={() => setEditing('new')}>Novo artigo</Button></>}
+      </div>} />
       <div className="mb-4 grid gap-3 sm:grid-cols-4">
         <Input placeholder="Código ou nome…" value={f.search} onChange={set('search')} />
         <Select value={f.category} onChange={set('category')}>

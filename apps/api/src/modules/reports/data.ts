@@ -1,4 +1,4 @@
-import { formatDate, receivableStatus } from '@ivamarg/shared';
+import { formatDate, receivableStatus, STOCK_CATEGORY } from '@ivamarg/shared';
 import { prisma } from '../../lib/prisma';
 import { D } from '../stock/core';
 
@@ -162,7 +162,7 @@ async function clientsReport(f: Filters): Promise<ReportData> {
 }
 
 async function financeReport(f: Filters): Promise<ReportData> {
-  const entries = await prisma.financialEntry.findMany({ where: { deletedAt: null, date: { gte: f.from, lte: f.to }, ...(f.businessLineId && { businessLineId: f.businessLineId }) }, include: { category: true } });
+  const entries = await prisma.financialEntry.findMany({ where: { deletedAt: null, status: 'APPROVED', date: { gte: f.from, lte: f.to }, ...(f.businessLineId && { businessLineId: f.businessLineId }) }, include: { category: true } });
   const by = new Map<string, { type: string; name: string; total: number }>();
   for (const e of entries) {
     const k = `${e.type}:${e.category.name}`;
@@ -235,6 +235,35 @@ async function stockReport(f: Filters): Promise<ReportData> {
   };
 }
 
+/** Inventário geral: tudo o que a empresa tem em stock, por armazém e por categoria, valorizado ao custo médio. */
+async function inventoryReport(): Promise<ReportData> {
+  const levels = await prisma.stockLevel.findMany({ where: { onHand: { not: 0 }, item: { deletedAt: null } }, include: { item: true, warehouse: true }, orderBy: [{ warehouse: { name: 'asc' } }, { item: { code: 'asc' } }] });
+  const rows = levels.map((l) => ({ warehouse: l.warehouse.name, code: l.item.code, name: l.item.name, category: STOCK_CATEGORY[l.item.category], unit: l.item.unit, qty: Number(l.onHand), cost: Math.round(Number(l.item.avgCost)), value: Math.round(Number(l.onHand) * Number(l.item.avgCost)) }));
+  const group = (key: 'warehouse' | 'category') => [...new Set(rows.map((r) => r[key]))].map((k) => {
+    const mine = rows.filter((r) => r[key] === k);
+    return { name: k, items: mine.length, value: sumBy(mine, (r) => r.value) };
+  });
+  const cols = [{ key: 'name', label: 'Nome', type: 'text' as const }, { key: 'items', label: 'Artigos', type: 'num' as const }, { key: 'value', label: 'Valor', type: 'kz' as const }];
+  const total = sumBy(rows, (r) => r.value);
+  return {
+    title: 'Inventário geral',
+    subtitle: `Saldos em ${new Date().toLocaleDateString('pt-PT', { timeZone: 'Africa/Luanda' })} · valor total ${total.toLocaleString('pt-PT')} Kz`,
+    sections: [
+      { title: 'Por armazém', columns: cols, rows: group('warehouse'), totals: { value: total } },
+      { title: 'Por categoria', columns: cols, rows: group('category'), totals: { value: total } },
+      {
+        title: 'Artigos',
+        columns: [
+          { key: 'warehouse', label: 'Armazém', type: 'text' }, { key: 'code', label: 'Código', type: 'text' }, { key: 'name', label: 'Artigo', type: 'text' }, { key: 'category', label: 'Categoria', type: 'text' },
+          { key: 'unit', label: 'Un.', type: 'text' }, { key: 'qty', label: 'Quantidade', type: 'num' }, { key: 'cost', label: 'Custo médio', type: 'kz' }, { key: 'value', label: 'Valor', type: 'kz' },
+        ],
+        rows,
+        totals: { value: total },
+      },
+    ],
+  };
+}
+
 // ─── KPIs ───
 
 export async function kpiValues(f: Filters) {
@@ -294,6 +323,7 @@ export const REPORTS = {
   clients: { label: 'Clientes', build: clientsReport },
   production: { label: 'Produção e produtividade', build: productionReport },
   stock: { label: 'Stock', build: stockReport },
+  inventory: { label: 'Inventário geral', build: inventoryReport },
   performance: { label: 'Desempenho (KPIs)', build: performanceReport },
   finance: { label: 'Financeiro', build: financeReport },
   commissions: { label: 'Comissões', build: commissionsReport },

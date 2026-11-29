@@ -168,4 +168,21 @@ describe('fornecedores e prestadores: compras e dívidas', () => {
     // Comercial (só as suas comissões) não vê dívidas a fornecedores.
     expect((await comercial.call('GET', '/finance/payables')).status).toBe(403);
   });
+  it('despesa lançada por quem não aprova fica pendente e só conta depois de aprovada', async () => {
+    await prisma.role.create({ data: { name: `Caixa ${run}`, permissions: ['finance.view', 'finance.viewAll', 'finance.create'] } });
+    const caixa = await userClient(app, `Caixa ${run}`);
+    const cat = await prisma.entryCategory.upsert({ where: { name_type: { name: 'Combustível', type: 'EXPENSE' } }, create: { name: 'Combustível', type: 'EXPENSE' }, update: {} });
+    const date = `${2100 + Math.floor(Math.random() * 7000)}-02-10`;
+    const q = `/finance/entries?from=${date}&to=${date}`;
+    const e = (await caixa.call('POST', '/finance/entries', { type: 'EXPENSE', categoryId: cat.id, amount: 30_000, date, description: 'Gasóleo gerador' })).body;
+    expect(e.status).toBe('PENDING');
+    expect((await fin.call('GET', q)).body.totals.expense).toBe(0);
+    expect((await caixa.call('POST', `/finance/entries/${e.id}/decision`, { status: 'APPROVED' })).status).toBe(403);
+    expect((await fin.call('POST', `/finance/entries/${e.id}/decision`, { status: 'REJECTED' })).body.error.code).toBe('NOTE_REQUIRED');
+    expect((await fin.call('POST', `/finance/entries/${e.id}/decision`, { status: 'APPROVED' })).body.status).toBe('APPROVED');
+    expect((await fin.call('GET', q)).body.totals.expense).toBe(30_000);
+    expect((await fin.call('POST', `/finance/entries/${e.id}/decision`, { status: 'REJECTED', note: 'x' })).body.error.code).toBe('INVALID_STATE');
+    // Quem aprova lança já aprovado.
+    expect((await fin.call('POST', '/finance/entries', { type: 'EXPENSE', categoryId: cat.id, amount: 5000, date, description: 'Água' })).body.status).toBe('APPROVED');
+  });
 });

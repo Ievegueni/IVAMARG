@@ -23,6 +23,15 @@ export async function stockRoutes(app: FastifyInstance) {
     if (!item) throw notFound('Artigo');
     return item;
   });
+  // Fornecedores que já venderam o artigo: último preço, mínimo e n.º de compras (compras não canceladas).
+  app.get<Id>('/items/:id/suppliers', view, (req) => prisma.$queryRaw<{ supplierId: string; name: string; lastCost: number; minCost: number; lastDate: Date; purchases: number }[]>`
+    SELECT DISTINCT ON (s.id) s.id AS "supplierId", s.name, pl."unitCost" AS "lastCost",
+      MIN(pl."unitCost") OVER (PARTITION BY s.id)::int AS "minCost",
+      COALESCE(p."receivedAt", p."createdAt") AS "lastDate",
+      COUNT(*) OVER (PARTITION BY s.id)::int AS purchases
+    FROM "PurchaseLine" pl JOIN "Purchase" p ON p.id = pl."purchaseId" JOIN "Supplier" s ON s.id = p."supplierId"
+    WHERE pl."itemId" = ${req.params.id} AND p.status <> 'CANCELLED' AND p."deletedAt" IS NULL AND s."deletedAt" IS NULL
+    ORDER BY s.id, COALESCE(p."receivedAt", p."createdAt") DESC`.then((rows) => rows.sort((a, b) => a.lastCost - b.lastCost)));
   app.get('/items/next-code', create, async () => ({ code: await stock.nextItemCode() }));
   app.post('/items', create, async (req) => {
     const body = stockItemSchema.extend({ code: z.string().trim().toUpperCase().optional() }).parse(req.body);

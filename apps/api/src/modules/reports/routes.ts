@@ -33,6 +33,7 @@ function scoped(u: PublicUser, type: ReportType, f: Filters): Filters {
     commissions: hasPermission(u, 'finance.view'),
     production: hasPermission(u, 'production.view') && hasPermission(u, 'reports.view'),
     stock: hasPermission(u, 'stock.view') && hasPermission(u, 'reports.view'),
+    inventory: hasPermission(u, 'stock.view') && hasPermission(u, 'reports.view'),
     finance: hasPermission(u, 'finance.viewAll'),
   };
   if (!need[type]) throw forbidden();

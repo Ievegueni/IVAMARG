@@ -1277,6 +1277,10 @@ model FinancialEntry {
   supplierPaymentId String?       @unique // pagamento a fornecedor/prestador (automático)
   salaryPaymentId   String?       @unique // pagamento de salário (automático)
   salaryLoanId      String?       @unique // vale/empréstimo entregue ao trabalhador (automático)
+  status            String        @default("APPROVED") // despesas manuais: PENDING → APPROVED | REJECTED; só APPROVED conta nos totais
+  decidedById       String?
+  decidedAt         DateTime?
+  decisionNote      String?
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   createdById       String?

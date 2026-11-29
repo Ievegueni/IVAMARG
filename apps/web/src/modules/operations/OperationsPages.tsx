@@ -21,7 +21,7 @@ type Op = {
   id: string; number: string; name: string; description: string | null; location: string | null; gps?: string | null; budget: number; status: keyof typeof OPERATION_STATUS;
   startDate: string | null; endDate: string | null; managerId: string | null; team: string[]; crew: string | null; result?: Record<string, string>;
   client: { id: string; name: string }; proposal: { id: string; number: string } | null; phases: Phase[]; progress?: number;
-  costs: { materials: { id: string; date: string; code: string; name: string; unit: string; quantity: number; cost: number }[]; expenses: { id: string; date: string; category: string; description: string; amount: number }[]; materialCost: number; expenseCost: number; total: number };
+  costs: { materials: { id: string; date: string; code: string; name: string; unit: string; quantity: number; cost: number }[]; expenses: { id: string; date: string; category: string; description: string; amount: number; status: string }[]; materialCost: number; expenseCost: number; total: number };
   variance: number; variancePct: number | null;
 };
 const tone = (s: Op['status']) => (s === 'COMPLETED' ? 'green' : s === 'IN_PROGRESS' ? 'amber' : s === 'CANCELLED' || s === 'SUSPENDED' ? 'red' : 'slate');
@@ -180,7 +180,7 @@ export function OperationDetail({ kind }: { kind: Kind }) {
         <Card>
           <h3 className="px-4 pt-4 text-sm font-semibold">Despesas (centro de custo)</h3>
           <Table head={['Data', 'Categoria', 'Descrição', 'Valor']} empty={o.costs.expenses.length === 0}>
-            {o.costs.expenses.map((x) => <tr key={x.id}><Td>{formatDate(x.date)}</Td><Td>{x.category}</Td><Td>{x.description}</Td><Td className="text-right">{formatKz(x.amount)}</Td></tr>)}
+            {o.costs.expenses.map((x) => <tr key={x.id}><Td>{formatDate(x.date)}</Td><Td>{x.category}</Td><Td>{x.description}{x.status === 'PENDING' && <Badge tone="amber">Por aprovar</Badge>}</Td><Td className="text-right">{formatKz(x.amount)}</Td></tr>)}
           </Table>
           <p className="px-4 pb-3 text-xs text-slate-500">Lance despesas em Financeiro → Receitas e despesas, com centro de custo "{m.one}" - ou aqui:</p>
           {can('finance.create') && <ExpenseForm entity={m.entity} entityId={o.id} onSaved={res.reload} />}
