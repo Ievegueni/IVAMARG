@@ -37,6 +37,7 @@ import { MovementsPage } from '../modules/stock/MovementsPage';
 import { PurchaseDetailPage, PurchasesPage } from '../modules/stock/PurchasesPage';
 import { StockPage } from '../modules/stock/StockPage';
 import { SuppliersPage } from '../modules/stock/SuppliersPage';
+import { AssetsPage } from '../modules/stock/AssetsPage';
 import { OrderDetailPage } from '../modules/orders/OrderDetailPage';
 import { OrdersPage } from '../modules/orders/OrdersPage';
 import { PipelinePage } from '../modules/pipeline/PipelinePage';
@@ -89,6 +90,7 @@ export const router = createBrowserRouter([
       { path: '/stock/compras/nova', element: <RequireAuth perm="stock.create"><PurchaseDetailPage key="new" /></RequireAuth> },
       { path: '/stock/compras/:id', element: <RequireAuth perm="stock.view"><PurchaseDetailPage /></RequireAuth> },
       { path: '/stock/fornecedores', element: <RequireAuth perm="stock.view"><SuppliersPage /></RequireAuth> },
+      { path: '/stock/bens', element: <RequireAuth perm="stock.view"><AssetsPage /></RequireAuth> },
       { path: '/stock/inventarios', element: <RequireAuth perm="stock.view"><InventoriesPage /></RequireAuth> },
       { path: '/stock/inventarios/:id', element: <RequireAuth perm="stock.view"><InventoryDetailPage /></RequireAuth> },
       { path: '/comunicacao', element: <RequireAuth perm="communication.view"><InboxPage /></RequireAuth> },

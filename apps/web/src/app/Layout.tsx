@@ -62,6 +62,7 @@ const NAV: Group[] = [
       { to: '/stock/compras', label: 'Compras', perm: 'stock.view' },
       { to: '/stock/fornecedores', label: 'Fornecedores', perm: 'stock.view' },
       { to: '/stock/inventarios', label: 'Inventários', perm: 'stock.view' },
+      { to: '/stock/bens', label: 'Bens da empresa', perm: 'stock.view' },
     ],
   },
   {

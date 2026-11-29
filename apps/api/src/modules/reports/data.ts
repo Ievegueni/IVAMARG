@@ -1,4 +1,4 @@
-import { formatDate, receivableStatus, STOCK_CATEGORY } from '@ivamarg/shared';
+import { ASSET_STATUS, formatDate, receivableStatus, STOCK_CATEGORY } from '@ivamarg/shared';
 import { prisma } from '../../lib/prisma';
 import { D } from '../stock/core';
 
@@ -264,6 +264,30 @@ async function inventoryReport(): Promise<ReportData> {
   };
 }
 
+/** Bens da empresa (património) em uso, por categoria, com o valor de aquisição. Abatidos ficam de fora. */
+async function assetsReport(): Promise<ReportData> {
+  const assets = await prisma.asset.findMany({ where: { deletedAt: null, status: { not: 'WRITTEN_OFF' } }, orderBy: [{ category: 'asc' }, { number: 'asc' }] });
+  const rows = assets.map((a) => ({ number: a.number, name: a.name, category: a.category, serialNumber: a.serialNumber, location: a.location, responsible: a.responsible, acquiredAt: a.acquiredAt && a.acquiredAt.toISOString().slice(0, 10), status: ASSET_STATUS[a.status as keyof typeof ASSET_STATUS] ?? a.status, value: a.value }));
+  const total = sumBy(rows, (r) => r.value);
+  const cats = [...new Set(rows.map((r) => r.category))].map((name) => { const mine = rows.filter((r) => r.category === name); return { name, items: mine.length, value: sumBy(mine, (r) => r.value) }; });
+  return {
+    title: 'Bens da empresa',
+    subtitle: `${rows.length} bens · valor de aquisição ${total.toLocaleString('pt-PT')} Kz`,
+    sections: [
+      { title: 'Por categoria', columns: [{ key: 'name', label: 'Categoria', type: 'text' }, { key: 'items', label: 'Bens', type: 'num' }, { key: 'value', label: 'Valor', type: 'kz' }], rows: cats, totals: { items: rows.length, value: total } },
+      {
+        title: 'Bens',
+        columns: [
+          { key: 'number', label: 'N.º', type: 'text' }, { key: 'name', label: 'Bem', type: 'text' }, { key: 'category', label: 'Categoria', type: 'text' }, { key: 'serialNumber', label: 'N.º série / matrícula', type: 'text' },
+          { key: 'location', label: 'Localização', type: 'text' }, { key: 'responsible', label: 'Responsável', type: 'text' }, { key: 'acquiredAt', label: 'Aquisição', type: 'date' }, { key: 'status', label: 'Estado', type: 'text' }, { key: 'value', label: 'Valor', type: 'kz' },
+        ],
+        rows,
+        totals: { value: total },
+      },
+    ],
+  };
+}
+
 // ─── KPIs ───
 
 export async function kpiValues(f: Filters) {
@@ -323,7 +347,8 @@ export const REPORTS = {
   clients: { label: 'Clientes', build: clientsReport },
   production: { label: 'Produção e produtividade', build: productionReport },
   stock: { label: 'Stock', build: stockReport },
-  inventory: { label: 'Inventário geral', build: inventoryReport },
+  inventory: { label: 'Inventário geral (stock)', build: inventoryReport },
+  assets: { label: 'Bens da empresa', build: assetsReport },
   performance: { label: 'Desempenho (KPIs)', build: performanceReport },
   finance: { label: 'Financeiro', build: financeReport },
   commissions: { label: 'Comissões', build: commissionsReport },

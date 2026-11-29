@@ -55,6 +55,22 @@ describe('stock', () => {
     expect(sup.map((x: { lastCost: number; purchases: number }) => [x.lastCost, x.purchases])).toEqual([[1000, 1], [1600, 1]]);
   });
 
+  it('bens da empresa: n.º automático, edição parcial, abatidos fora do total, relatório', async () => {
+    const cat = `Máquinas ${run}`;
+    const a = (await prod.call('POST', '/stock/assets', { name: 'Máquina de costura Juki', category: cat, value: 450_000, location: 'Fábrica' })).body;
+    expect(a.number).toMatch(/^BEM-\d{4}-\d{4}$/);
+    await prod.call('POST', '/stock/assets', { name: 'Corta-tecidos', category: cat, value: 150_000 });
+    const upd = (await prod.call('PATCH', `/stock/assets/${a.id}`, { responsible: 'Chefe de secção' })).body;
+    expect(upd).toMatchObject({ responsible: 'Chefe de secção', value: 450_000, location: 'Fábrica', status: 'IN_USE' }); // o resto mantém-se
+    let list = (await prod.call('GET', `/stock/assets?category=${encodeURIComponent(cat)}`)).body;
+    expect([list.total, list.totalValue]).toEqual([2, 600_000]);
+    await prod.call('PATCH', `/stock/assets/${a.id}`, { status: 'WRITTEN_OFF' });
+    list = (await prod.call('GET', `/stock/assets?category=${encodeURIComponent(cat)}`)).body;
+    expect([list.total, list.totalValue]).toEqual([1, 150_000]);
+    expect((await admin.call('GET', '/reports/data/assets?from=2026-01-01&to=2026-12-31')).body.sections[0].rows.find((r: { name: string }) => r.name === cat)).toMatchObject({ items: 1, value: 150_000 });
+    expect((await prod.call('DELETE', `/stock/assets/${a.id}`)).status).toBe(200);
+  });
+
   it('saída e transferência não podem exceder o disponível; ajuste exige motivo', async () => {
     const it = await newItem('BOT', 'un');
     await receive([{ itemId: it.id, quantity: 10, unitCost: 50 }]);

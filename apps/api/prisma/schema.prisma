@@ -758,6 +758,27 @@ model InventoryLine {
   @@unique([countId, itemId])
 }
 
+/// Bens da empresa (património): equipamentos, máquinas, viaturas, mobiliário… Não confundir com stock (consumível).
+model Asset {
+  id           String    @id @default(cuid())
+  number       String    @unique // BEM-AAAA-0001
+  name         String
+  category     String // backoffice assets.categories
+  serialNumber String?
+  location     String?
+  responsible  String?
+  acquiredAt   DateTime? @db.Date
+  value        Int       @default(0) // valor de aquisição (Kz)
+  status       String    @default("IN_USE") // IN_USE, IN_REPAIR, STORED, WRITTEN_OFF
+  notes        String?
+  createdById  String?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+
+  @@index([category])
+}
+
 // ─── Catálogo / ficha técnica ──────────────────────────────────────
 
 model ProductModel {

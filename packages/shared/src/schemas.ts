@@ -211,6 +211,18 @@ export const manualMovementSchema = z.discriminatedUnion('type', [
   z.object({ type: z.literal('TRANSFER'), itemId: z.string(), warehouseId: z.string(), toWarehouseId: z.string(), quantity: qty3, notes: optText }),
   z.object({ type: z.literal('ADJUSTMENT'), itemId: z.string(), warehouseId: z.string(), delta: z.coerce.number().refine((v) => v !== 0, 'Ajuste não pode ser 0'), notes: z.string().trim().min(3, 'Indique o motivo do ajuste') }),
 ]);
+export const ASSET_STATUS = { IN_USE: 'Em uso', IN_REPAIR: 'Em reparação', STORED: 'Guardado', WRITTEN_OFF: 'Abatido' } as const;
+export const assetSchema = z.object({
+  name: z.string().trim().min(2, 'Nome obrigatório'),
+  category: z.string().trim().min(1, 'Categoria obrigatória'),
+  serialNumber: optText,
+  location: optText,
+  responsible: optText,
+  acquiredAt: optDate,
+  value: z.coerce.number().int().min(0).default(0),
+  status: z.enum(keys(ASSET_STATUS)).default('IN_USE'),
+  notes: optText,
+});
 export const supplierSchema = z.object({
   name: z.string().trim().min(2, 'Nome obrigatório'),
   nif: optText,
@@ -283,7 +295,7 @@ export const stageFinishSchema = z.object({
 // ─── S3: documentos, tarefas, agenda, facturação ───
 export const LINKABLE_ENTITIES = {
   Client: 'Cliente', Opportunity: 'Oportunidade', Proposal: 'Proposta', Contract: 'Contrato', Order: 'Encomenda',
-  ProductionOrder: 'Ordem de produção', Project: 'Obra', Borehole: 'Furo', Supplier: 'Fornecedor', User: 'Utilizador', Employee: 'Trabalhador',
+  ProductionOrder: 'Ordem de produção', Project: 'Obra', Borehole: 'Furo', Supplier: 'Fornecedor', User: 'Utilizador', Employee: 'Trabalhador', Asset: 'Bem da empresa',
 } as const;
 export const DOCUMENT_MIME = [
   'application/pdf', 'image/png', 'image/jpeg', 'image/webp',

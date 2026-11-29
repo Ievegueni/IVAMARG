@@ -32,6 +32,7 @@ export async function backofficeRoutes(app: FastifyInstance) {
     shifts: await getSetting<{ code: string; name: string; start: string; end: string }[]>('hr.shifts', []),
     biometricDevices: await getSetting<string[]>('hr.biometricDevices', ['Principal']),
     idleMinutes: await getSetting('auth.idleMinutes', 30),
+    assetCategories: await getSetting<string[]>('assets.categories', []),
   }));
 
   // ── Feature flags ──

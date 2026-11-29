@@ -225,6 +225,7 @@ Configurável sem código:
 - Inventário: contagem, diferenças, ajuste com aprovação.
 - Fornecedores e compras (registo simples: fornecedor, itens, custos, data de recepção → entrada de stock).
 - Nova compra: ao escolher o artigo mostra os fornecedores que já o venderam (último preço, mínimo), do histórico de compras.
+- **Bens da empresa** (`Asset`, menu Stock → Bens da empresa, permissões de `stock`): n.º `BEM-AAAA-0000`, categoria (`assets.categories`), série/matrícula, localização, responsável, aquisição, valor, estado (em uso, em reparação, guardado, abatido). Documentos ligados (`DocumentLink.entity = 'Asset'`). Relatório `assets` (PDF/Excel), sem abatidos. Sem amortizações.
 - Inventário geral = relatório `inventory` (por armazém, por categoria e artigos, ao custo médio), PDF/Excel.
 - **O stock é gerido exclusivamente nesta plataforma.** Não há stock de produto acabado (produção só por encomenda). O Vendus recebe apenas catálogo e documentos.
 

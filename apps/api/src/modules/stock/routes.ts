@@ -1,10 +1,12 @@
-import { inventoryCountsSchema, listQuerySchema, manualMovementSchema, purchaseSchema, stockItemSchema, supplierSchema, warehouseSchema } from '@ivamarg/shared';
+import { assetSchema, inventoryCountsSchema, listQuerySchema, manualMovementSchema, purchaseSchema, stockItemSchema, supplierSchema, warehouseSchema } from '@ivamarg/shared';
+import type { Prisma } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
 import { AppError, notFound } from '../../lib/errors';
 import { pageArgs, pageResult } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
+import { nextNumber } from '../../lib/sequence';
 import * as stock from './service';
 
 type Id = { Params: { id: string } };
@@ -84,6 +86,46 @@ export async function stockRoutes(app: FastifyInstance) {
     ),
   );
   app.post('/movements', edit, (req) => stock.manualMovement(ctxOf(req), manualMovementSchema.parse(req.body)));
+
+  // ── Bens da empresa ──
+  app.get('/assets', view, async (req) => {
+    const q = listQuerySchema.extend({ category: z.string().optional(), status: z.string().optional() }).parse(req.query);
+    const where: Prisma.AssetWhereInput = {
+      deletedAt: null,
+      ...(q.category && { category: q.category }),
+      ...(q.status ? { status: q.status } : { status: { not: 'WRITTEN_OFF' } }),
+      ...(q.search && { OR: ['name', 'number', 'serialNumber', 'location', 'responsible'].map((f) => ({ [f]: { contains: q.search, mode: 'insensitive' as const } })) }),
+    };
+    const [items, total, sum] = await Promise.all([
+      prisma.asset.findMany({ where, ...pageArgs(q, ['number', 'name', 'category', 'acquiredAt', 'value'], { number: 'asc' }) }),
+      prisma.asset.count({ where }),
+      prisma.asset.aggregate({ where, _sum: { value: true } }),
+    ]);
+    return { ...pageResult(items, total, q), totalValue: sum._sum.value ?? 0 };
+  });
+  app.post('/assets', create, async (req) => {
+    const d = assetSchema.parse(req.body);
+    const a = await prisma.$transaction(async (tx) => tx.asset.create({ data: { ...d, number: await nextNumber(tx, 'BEM'), createdById: req.currentUser!.id } }));
+    await audit(ctxOf(req), { entity: 'Asset', entityId: a.id, action: 'create', after: a });
+    return a;
+  });
+  app.patch<Id>('/assets/:id', edit, async (req) => {
+    const before = await prisma.asset.findFirst({ where: { id: req.params.id, deletedAt: null } });
+    if (!before) throw notFound('Bem');
+    const body = req.body as Record<string, unknown>;
+    // Só os campos enviados (partial() aplicaria os valores por defeito aos restantes).
+    const d = Object.fromEntries(Object.entries(assetSchema.partial().parse(body)).filter(([k]) => k in body));
+    const after = await prisma.asset.update({ where: { id: before.id }, data: d });
+    await audit(ctxOf(req), { entity: 'Asset', entityId: before.id, action: 'update', before, after });
+    return after;
+  });
+  app.delete<Id>('/assets/:id', { preHandler: app.guard('stock.delete') }, async (req) => {
+    const before = await prisma.asset.findFirst({ where: { id: req.params.id, deletedAt: null } });
+    if (!before) throw notFound('Bem');
+    await prisma.asset.update({ where: { id: before.id }, data: { deletedAt: new Date() } });
+    await audit(ctxOf(req), { entity: 'Asset', entityId: before.id, action: 'delete', before });
+    return { ok: true };
+  });
 
   // ── Fornecedores ──
   app.get('/suppliers', view, async (req) => {
