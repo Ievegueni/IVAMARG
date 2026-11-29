@@ -259,7 +259,8 @@ async function convert(tx: Tx, p: FullProposal, v: ReturnType<typeof current>, u
       const o = await tx.borehole.create({ data: { ...base, number: await nextNumber(tx, 'FUR'), name: p.title, budget: v.total, phases: { create: await defaultPhases('Borehole') } } });
       return { entity: 'Borehole', id: o.id, number: o.number, label: 'Furo' };
     }
-    case 'CLEANING': {
+    case 'CLEANING':
+    case 'GARDENING': {
       // Valor da proposta = valor por período; periodicidade mensal por defeito, ajustável no contrato.
       const o = await tx.contract.create({
         data: { ...base, number: await nextNumber(tx, 'CTR'), title: p.title, businessLineId: p.businessLineId, startDate: new Date(), value: v.total, periodicity: 'MONTHLY' },

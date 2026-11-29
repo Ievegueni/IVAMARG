@@ -44,7 +44,8 @@ const settings = [
   { key: 'vendus.documentType', value: 'FT', label: 'Vendus: tipo de documento', description: 'FT = factura; FR = factura-recibo.' },
   { key: 'comms.sandbox', value: true, label: 'Comunicação em modo sandbox', description: 'Envios WhatsApp/Messenger/Instagram/SMS são simulados (registados mas não enviados). Desligar quando as contas Meta e Futurix estiverem aprovadas.' },
   { key: 'boreholes.stages', value: ['Estudo hidrogeológico', 'Licenciamento', 'Perfuração', 'Revestimento e filtro', 'Limpeza e desenvolvimento', 'Ensaio de caudal', 'Instalação da bomba', 'Entrega'], label: 'Etapas de execução de furos', description: 'Criadas em cada furo novo. Separadas por vírgula.' },
-  { key: 'cleaning.checklist', value: ['Áreas comuns', 'Casas de banho', 'Recolha de lixo', 'Jardim / rega', 'Vidros'], label: 'Checklist de visitas de limpeza', description: 'Itens a confirmar em cada visita. Separados por vírgula.' },
+  { key: 'gardening.checklist', value: ['Corte de relva', 'Poda', 'Rega', 'Limpeza de canteiros', 'Recolha de resíduos verdes'], label: 'Checklist de visitas de jardinagem', description: 'Itens a confirmar em cada visita de jardinagem. Separados por vírgula.' },
+  { key: 'cleaning.checklist', value: ['Áreas comuns', 'Casas de banho', 'Recolha de lixo', 'Vidros'], label: 'Checklist de visitas de limpeza', description: 'Itens a confirmar em cada visita. Separados por vírgula.' },
   {
     key: 'hr.payroll',
     value: {
@@ -94,7 +95,8 @@ if (!(await prisma.businessLine.count())) {
   const lines: { name: string; kind: BusinessLineKind }[] = [
     { name: 'Construção civil e obras públicas', kind: 'CONSTRUCTION' },
     { name: 'Fábrica de uniformes', kind: 'UNIFORMS' },
-    { name: 'Limpeza e jardinagem', kind: 'CLEANING' },
+    { name: 'Limpeza', kind: 'CLEANING' },
+    { name: 'Jardinagem', kind: 'GARDENING' },
     { name: 'Furos de água', kind: 'BOREHOLE' },
   ];
   for (const [i, l] of lines.entries()) {

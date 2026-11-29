@@ -68,7 +68,8 @@ export type ListQuery = z.infer<typeof listQuerySchema>;
 export const BUSINESS_LINE_KINDS = {
   CONSTRUCTION: 'Construção / obras (gera Obra)',
   UNIFORMS: 'Uniformes (gera Encomenda)',
-  CLEANING: 'Limpeza e jardinagem (gera Contrato recorrente)',
+  CLEANING: 'Limpeza (gera Contrato recorrente)',
+  GARDENING: 'Jardinagem (gera Contrato recorrente)',
   BOREHOLE: 'Furos de água (gera Furo)',
 } as const;
 export const businessLineCreateSchema = businessLineSchema.extend({

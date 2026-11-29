@@ -25,5 +25,5 @@ export async function userClient(app: FastifyInstance, roleName: string) {
   return { user, call };
 }
 
-export const line = (kind: 'UNIFORMS' | 'CONSTRUCTION' | 'BOREHOLE' | 'CLEANING') =>
+export const line = (kind: 'UNIFORMS' | 'CONSTRUCTION' | 'BOREHOLE' | 'CLEANING' | 'GARDENING') =>
   prisma.businessLine.findFirstOrThrow({ where: { kind }, include: { pipelineStages: { orderBy: { order: 'asc' } } } });

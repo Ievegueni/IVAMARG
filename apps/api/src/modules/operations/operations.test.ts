@@ -78,6 +78,20 @@ describe('limpeza: visitas', () => {
     expect(done.executedAt).not.toBeNull();
     expect(await prisma.timelineEvent.count({ where: { clientId: client.id, entity: 'ServiceVisit' } })).toBe(1);
   });
+
+  it('jardinagem é uma linha própria: proposta aceite → contrato com a checklist de jardinagem', async () => {
+    const client = (await admin.call('POST', '/clients', { name: `Quinta ${run}` })).body;
+    const line = await prisma.businessLine.findFirstOrThrow({ where: { kind: 'GARDENING' } });
+    const p = (await admin.call('POST', '/proposals', { title: `Jardim ${run}`, clientId: client.id, businessLineId: line.id, items: [{ description: 'Manutenção mensal', quantity: 1, unitPrice: 90_000 }] })).body;
+    await admin.call('POST', `/proposals/${p.id}/send`);
+    const acc = (await admin.call('POST', `/proposals/${p.id}/accept`)).body;
+    const contract = await prisma.contract.findUniqueOrThrow({ where: { id: acc.contract.id } });
+    expect(contract).toMatchObject({ businessLineId: line.id, value: 90_000 });
+    await prod.call('POST', `/operations/contracts/${contract.id}/plan-visits`, { visitDays: [2], visitTime: '07:00', weeks: 1 });
+    const v = await prisma.serviceVisit.findFirstOrThrow({ where: { contractId: contract.id } });
+    const expected = (await prisma.setting.findUniqueOrThrow({ where: { key: 'gardening.checklist' } })).value as string[];
+    expect((v.checklist as { item: string }[]).map((x) => x.item)).toEqual(expected);
+  });
 });
 
 describe('chamadas WhatsApp (sandbox)', () => {

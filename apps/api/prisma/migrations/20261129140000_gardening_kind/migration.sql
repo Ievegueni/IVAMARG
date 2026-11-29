@@ -1,0 +1,2 @@
+-- AlterEnum
+ALTER TYPE "BusinessLineKind" ADD VALUE 'GARDENING' BEFORE 'BOREHOLE';

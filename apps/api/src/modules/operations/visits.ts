@@ -28,7 +28,8 @@ export async function planVisits(ctx: Ctx, contractId: string, d: { visitDays: n
   const c = await prisma.contract.findFirst({ where: { id: contractId, deletedAt: null } });
   if (!c) throw notFound('Contrato');
   if (c.status !== 'ACTIVE') throw new AppError(409, 'NOT_ACTIVE', 'Contrato não activo');
-  const checklist = (await getSetting<string[]>('cleaning.checklist', [])).map((item) => ({ item, done: false }));
+  const line = c.businessLineId ? await prisma.businessLine.findUnique({ where: { id: c.businessLineId }, select: { kind: true } }) : null;
+  const checklist = (await getSetting<string[]>(line?.kind === 'GARDENING' ? 'gardening.checklist' : 'cleaning.checklist', [])).map((item) => ({ item, done: false }));
   let dates = visitDates(d.visitDays, d.visitTime, d.weeks, new Date());
   if (c.endDate) dates = dates.filter((x) => x <= new Date(c.endDate!.getTime() + 86400000));
   const r = await prisma.$transaction(async (tx) => {

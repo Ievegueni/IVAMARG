@@ -157,6 +157,7 @@ enum BusinessLineKind {
   CONSTRUCTION
   UNIFORMS
   CLEANING
+  GARDENING
   BOREHOLE
 }
 

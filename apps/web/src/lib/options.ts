@@ -1,7 +1,7 @@
 import { useApi } from './useApi';
 
 export type Stage = { id: string; name: string; order: number; isWon: boolean; isLost: boolean; active: boolean; businessLineId: string };
-export type BusinessLine = { id: string; name: string; kind: 'CONSTRUCTION' | 'UNIFORMS' | 'CLEANING' | 'BOREHOLE'; active: boolean; order: number; pipelineStages: Stage[] };
+export type BusinessLine = { id: string; name: string; kind: 'CONSTRUCTION' | 'UNIFORMS' | 'CLEANING' | 'GARDENING' | 'BOREHOLE'; active: boolean; order: number; pipelineStages: Stage[] };
 
 export const useBusinessLines = () => useApi<BusinessLine[]>('/backoffice/business-lines');
 export const useUserOptions = () => useApi<{ id: string; name: string }[]>('/users/options');
