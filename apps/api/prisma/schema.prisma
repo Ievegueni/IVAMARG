@@ -1276,6 +1276,7 @@ model FinancialEntry {
   paymentId         String?       @unique
   supplierPaymentId String?       @unique // pagamento a fornecedor/prestador (automático)
   salaryPaymentId   String?       @unique // pagamento de salário (automático)
+  salaryLoanId      String?       @unique // vale/empréstimo entregue ao trabalhador (automático)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   createdById       String?
@@ -1400,8 +1401,8 @@ model CallLog {
 // ── RH ──
 
 model Employee {
-  id                 String       @id @default(cuid())
-  number             String       @unique // FUN-0001
+  id                 String              @id @default(cuid())
+  number             String              @unique // FUN-0001
   name               String
   bi                 String?
   nif                String?
@@ -1413,27 +1414,73 @@ model Employee {
   position           String
   department         String?
   hireDate           DateTime
-  contractType       String       @default("EFFECTIVE")
+  contractType       String              @default("EFFECTIVE")
   contractEnd        DateTime?
-  baseSalary         Int          @default(0)
-  mealAllowance      Int          @default(0)
-  transportAllowance Int          @default(0)
-  otherAllowances    Int          @default(0)
-  vacationDays       Int          @default(22) // dias úteis por ano
+  baseSalary         Int                 @default(0)
+  mealAllowance      Int                 @default(0)
+  transportAllowance Int                 @default(0)
+  otherAllowances    Int                 @default(0)
+  headAllowance      Int                 @default(0) // subsídio de chefia
+  vacationDays       Int                 @default(22) // dias úteis por ano
   bank               String?
   iban               String?
-  status             String       @default("ACTIVE")
-  operatorId         String?      @unique // ligação ao operador da fábrica (produção à peça)
-  biometricId        String?      @unique // n.º do trabalhador no relógio biométrico (sJobNo)
-  operator           Operator?    @relation(fields: [operatorId], references: [id])
+  status             String              @default("ACTIVE")
+  operatorId         String?             @unique // ligação ao operador da fábrica (produção à peça)
+  shift              String? // código do turno (backoffice hr.shifts); vazio = horário geral
+  operator           Operator?           @relation(fields: [operatorId], references: [id])
+  biometrics         EmployeeBiometric[]
+  loans              SalaryLoan[]
   notes              String?
   attendance         Attendance[]
   leaves             Leave[]
   payslips           Payslip[]
   createdById        String?
-  createdAt          DateTime     @default(now())
-  updatedAt          DateTime     @updatedAt
+  createdAt          DateTime            @default(now())
+  updatedAt          DateTime            @updatedAt
   deletedAt          DateTime?
+}
+
+/// N.º do trabalhador em cada relógio biométrico (o mesmo trabalhador pode ter números diferentes).
+model EmployeeBiometric {
+  id         String   @id @default(cuid())
+  employeeId String
+  employee   Employee @relation(fields: [employeeId], references: [id], onDelete: Cascade)
+  device     String // nome do relógio (backoffice hr.biometricDevices)
+  code       String // sJobNo nesse relógio
+
+  @@unique([device, code])
+  @@index([employeeId])
+}
+
+/// Vale (adiantamento, desconta de uma vez) ou empréstimo (prestações) descontado automaticamente nas folhas.
+model SalaryLoan {
+  id          String          @id @default(cuid())
+  employeeId  String
+  employee    Employee        @relation(fields: [employeeId], references: [id])
+  kind        String          @default("ADVANCE") // ADVANCE | LOAN
+  amount      Int
+  instalment  Int // desconto por folha
+  startPeriod String // AAAA-MM: primeira folha a descontar
+  date        DateTime        @db.Date
+  notes       String?
+  cancelledAt DateTime?
+  deductions  LoanDeduction[]
+  createdById String?
+  createdAt   DateTime        @default(now())
+  updatedAt   DateTime        @updatedAt
+
+  @@index([employeeId])
+}
+
+model LoanDeduction {
+  id        String     @id @default(cuid())
+  loanId    String
+  loan      SalaryLoan @relation(fields: [loanId], references: [id])
+  payslipId String
+  payslip   Payslip    @relation(fields: [payslipId], references: [id], onDelete: Cascade)
+  amount    Int
+
+  @@unique([loanId, payslipId])
 }
 
 model Attendance {
@@ -1479,17 +1526,18 @@ model Leave {
 }
 
 model PayrollRun {
-  id           String    @id @default(cuid())
-  period       String    @unique // AAAA-MM
-  status       String    @default("DRAFT")
-  rules        Json // regras usadas no cálculo (INSS, IRT...) para o recibo ser reproduzível
-  approvedById String?
-  approvedAt   DateTime?
-  paidAt       DateTime?
-  payslips     Payslip[]
-  createdById  String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
+  id                String    @id @default(cuid())
+  period            String    @unique // AAAA-MM
+  status            String    @default("DRAFT")
+  thirteenthPercent Float     @default(0) // % do salário base pago como 13.º mês nesta folha
+  rules             Json // regras usadas no cálculo (INSS, IRT...) para o recibo ser reproduzível
+  approvedById      String?
+  approvedAt        DateTime?
+  paidAt            DateTime?
+  payslips          Payslip[]
+  createdById       String?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
 }
 
 model Payslip {
@@ -1502,6 +1550,8 @@ model Payslip {
   mealAllowance      Int
   transportAllowance Int
   otherAllowances    Int
+  headAllowance      Int             @default(0)
+  thirteenth         Int             @default(0) // 13.º mês
   overtimeHours      Float           @default(0)
   overtimePay        Int             @default(0)
   absences           Int             @default(0)
@@ -1509,6 +1559,8 @@ model Payslip {
   piecePay           Int             @default(0)
   bonus              Int             @default(0)
   otherDeductions    Int             @default(0)
+  loanDeduction      Int             @default(0) // vales/empréstimos descontados nesta folha
+  loanDeductions     LoanDeduction[]
   gross              Int
   inssEmployee       Int
   inssEmployer       Int

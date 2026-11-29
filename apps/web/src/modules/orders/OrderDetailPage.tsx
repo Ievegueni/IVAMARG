@@ -137,6 +137,7 @@ export function OrderDetailPage() {
             {lines.map((l, i) => (
               <div key={i} className="rounded-lg border border-slate-200 p-3">
                 <div className="mb-3"><Field label="Modelo do catálogo (necessário para produzir)"><ModelSelect value={l.model} disabled={linesLocked || !editable} onChange={(m) => setLine(i, { model: m, ...(m && !l.description && { description: m.raw.name }), ...(m && !l.unitPrice && { unitPrice: m.raw.basePrice }) })} /></Field></div>
+                {l.model && <ModelPreview id={l.model.id} />}
                 <div className="grid gap-3 sm:grid-cols-[1fr_160px_auto]">
                   <Field label="Modelo / descrição"><Input required disabled={linesLocked || !editable} value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} /></Field>
                   <Field label="Preço unit. (Kz)"><Input type="number" min={0} step={1} disabled={linesLocked || !editable} value={l.unitPrice} onChange={(e) => setLine(i, { unitPrice: Number(e.target.value) })} /></Field>
@@ -183,5 +184,22 @@ export function OrderDetailPage() {
       </form>
       {o && <div className="mt-6"><h3 className="mb-2 text-sm font-semibold">Documentos</h3><DocumentsPanel entity="Order" entityId={o.id} /></div>}
     </>
+  );
+}
+
+/** Fotos e dados do modelo escolhido, para confirmar a peça. */
+function ModelPreview({ id }: { id: string }) {
+  const m = useApi<{ reference: string; name: string; description: string | null; basePrice: number; photos: string[] }>(`/catalog/${id}`).data;
+  if (!m) return null;
+  return (
+    <div className="mb-3 flex flex-wrap items-start gap-3 rounded-lg bg-slate-50 p-3">
+      {m.photos.length ? m.photos.map((p, i) => <img key={i} src={p} alt="" className="h-28 w-28 rounded border border-slate-200 bg-white object-contain" />)
+        : <div className="flex h-28 w-28 items-center justify-center rounded bg-slate-100 text-xs text-slate-400">Sem foto</div>}
+      <div className="text-sm">
+        <div className="font-medium">{m.reference} - {m.name}</div>
+        {m.description && <div className="text-slate-500">{m.description}</div>}
+        <div className="text-slate-500">Preço base {formatKz(m.basePrice)}</div>
+      </div>
+    </div>
   );
 }

@@ -1,6 +1,7 @@
 import { formatDate, formatKz } from '@ivamarg/shared';
 import PDFDocument from 'pdfkit';
 import writeXlsxFile from 'write-excel-file/node';
+import { companyLogo, drawLogo } from '../../lib/pdf';
 import type { ColType, ReportData } from './data';
 
 const fmt = (v: string | number | null | undefined, t: ColType) =>
@@ -12,7 +13,8 @@ export async function toPdf(r: ReportData, company: string): Promise<Buffer> {
   doc.on('data', (c) => chunks.push(c));
   const done = new Promise<Buffer>((res) => doc.on('end', () => res(Buffer.concat(chunks))));
   const width = doc.page.width - 72;
-  doc.font('Helvetica-Bold').fontSize(16).text(r.title).font('Helvetica').fontSize(9).fillColor('#555').text(`${company} · ${r.subtitle}`).fillColor('#000');
+  if (drawLogo(doc, await companyLogo(), doc.page.width - 36 - 110, 30, [110, 40])) doc.y = 36;
+  doc.font('Helvetica-Bold').fontSize(16).text(r.title, 36, doc.y, { width: width - 120 }).font('Helvetica').fontSize(9).fillColor('#555').text(`${company} · ${r.subtitle}`).fillColor('#000');
   for (const s of r.sections) {
     doc.moveDown(1).font('Helvetica-Bold').fontSize(11).text(s.title, 36);
     const n = s.columns.length;

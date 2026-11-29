@@ -43,11 +43,14 @@ export type PayInput = {
   mealAllowance: number;
   transportAllowance: number;
   otherAllowances: number;
+  headAllowance?: number; // subsídio de chefia
+  thirteenth?: number; // 13.º mês (valor)
   overtimeHours: number;
   unjustifiedAbsences: number; // dias
   piecePay: number; // produção à peça no período
   bonus: number;
   otherDeductions: number;
+  loanDeduction?: number; // vales/empréstimos (depois de impostos)
 };
 
 /** Recibo de um trabalhador num mês. Valores em Kz inteiros. */
@@ -56,8 +59,8 @@ export function computePay(i: PayInput, r: PayrollRules) {
   const hourly = daily / r.hoursPerDay;
   const overtimePay = Math.round(i.overtimeHours * hourly * (1 + r.overtimeRate / 100));
   const absenceDeduction = Math.round(Math.min(i.unjustifiedAbsences, r.workingDays) * daily);
-  const allowances = i.mealAllowance + i.transportAllowance + i.otherAllowances;
-  const gross = i.baseSalary + allowances + overtimePay + i.piecePay + i.bonus - absenceDeduction;
+  const allowances = i.mealAllowance + i.transportAllowance + i.otherAllowances + (i.headAllowance ?? 0);
+  const gross = i.baseSalary + allowances + (i.thirteenth ?? 0) + overtimePay + i.piecePay + i.bonus - absenceDeduction;
   // Parte isenta dos subsídios de alimentação e transporte (cada um até ao limite).
   const exempt = Math.min(i.mealAllowance, r.allowanceExempt) + Math.min(i.transportAllowance, r.allowanceExempt);
   const inssBase = Math.max(0, gross - exempt);
@@ -65,8 +68,27 @@ export function computePay(i: PayInput, r: PayrollRules) {
   const inssEmployer = Math.round(inssBase * (r.inssEmployer / 100));
   const taxable = Math.max(0, gross - exempt - inssEmployee);
   const irt = irtOf(taxable, r.irt);
-  const net = gross - inssEmployee - irt - i.otherDeductions;
+  const net = gross - inssEmployee - irt - i.otherDeductions - (i.loanDeduction ?? 0);
   return { overtimePay, absenceDeduction, allowances, gross, inssBase, inssEmployee, inssEmployer, taxable, irt, net };
+}
+
+/** 13.º mês: % do salário base. */
+export const thirteenthOf = (baseSalary: number, percent: number) => Math.round((baseSalary * percent) / 100);
+
+/**
+ * Desconto de vales/empréstimos numa folha: prestação de cada um (sem passar do saldo), por ordem de antiguidade,
+ * sem deixar o líquido negativo. `available` = líquido antes dos descontos.
+ */
+export function loanDeductions(loans: { id: string; instalment: number; balance: number }[], available: number) {
+  let left = Math.max(0, available);
+  const out: { loanId: string; amount: number }[] = [];
+  for (const l of loans) {
+    const amount = Math.min(l.instalment, l.balance, left);
+    if (amount <= 0) continue;
+    out.push({ loanId: l.id, amount });
+    left -= amount;
+  }
+  return out;
 }
 
 /** Valor a pagar agora num recibo: valor indicado ou % do líquido, nunca acima do que falta pagar. */
@@ -79,6 +101,9 @@ export const salaryInstalment = (net: number, paid: number, percent = 100, amoun
 export type Punch = { id: string; name: string; date: string; time: string };
 export type WorkSchedule = { start: string; end: string; toleranceMinutes: number; minOvertimeMinutes: number };
 export const DEFAULT_SCHEDULE: WorkSchedule = { start: '08:00', end: '17:00', toleranceMinutes: 15, minOvertimeMinutes: 30 };
+/** Turno (backoffice hr.shifts); a tolerância e o mínimo de horas extra vêm do horário geral. */
+export type Shift = { code: string; name: string; start: string; end: string };
+export const LOAN_KINDS = { ADVANCE: 'Vale (adiantamento)', LOAN: 'Empréstimo' } as const;
 
 const clean = (v: unknown) => String(v ?? '').trim().replace(/^'+/, '').trim();
 const pad = (n: number) => String(n).padStart(2, '0');
@@ -134,12 +159,13 @@ const SAME_PUNCH_MINUTES = 30;
  */
 export function attendanceFromPunches(
   punches: Punch[],
-  employees: { id: string; biometricId: string; hireDate: string }[],
+  employees: { id: string; biometricId: string; hireDate: string; schedule?: WorkSchedule }[],
   range: { from: string; to: string },
-  schedule: WorkSchedule,
+  defaultSchedule: WorkSchedule,
   holidays: string[] = [],
 ) {
   const byBio = new Map(employees.map((e) => [e.biometricId, e]));
+  const byId = new Map(employees.map((e) => [e.id, e]));
   const days = new Map<string, number[]>(); // `${employeeId}|${date}` → minutos
   const unmatched = new Map<string, { id: string; name: string; punches: number }>();
   for (const p of punches) {
@@ -159,6 +185,7 @@ export function attendanceFromPunches(
   const rows: { employeeId: string; date: string; status: 'PRESENT' | 'LATE' | 'ABSENT'; checkIn: string | null; checkOut: string | null; overtimeHours: number; incomplete: boolean; notes: string }[] = [];
   for (const [k, ms] of days) {
     const [employeeId, date] = k.split('|');
+    const schedule = byId.get(employeeId)?.schedule ?? defaultSchedule;
     const first = Math.min(...ms), last = Math.max(...ms);
     let checkIn: number | null = first;
     let checkOut = last - first >= SAME_PUNCH_MINUTES ? last : null;

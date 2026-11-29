@@ -83,8 +83,10 @@ describe('RH', () => {
 
   it('importa o biométrico: calcula presenças, atrasos, faltas; respeita justificações; anexa documento', async () => {
     const bio = String(90_000 + Math.floor(Math.random() * 9_000_000));
-    const e = (await gestor.call('POST', '/hr/employees', { name: `Operador bio ${run}`, position: 'Cortador', hireDate: '2026-01-01', biometricId: bio })).body;
-    expect((await gestor.call('POST', '/hr/employees', { name: `Outro ${run}`, position: 'Ajudante', hireDate: '2026-01-01', biometricId: bio })).body.error.code).toBe('BIOMETRIC_TAKEN');
+    // N.º diferente em cada relógio; o mesmo n.º noutro relógio pode ser de outra pessoa.
+    const e = (await gestor.call('POST', '/hr/employees', { name: `Operador bio ${run}`, position: 'Cortador', hireDate: '2026-01-01', biometrics: [{ device: 'Principal', code: bio }, { device: `Portão ${run}`, code: '7' }] })).body;
+    expect((await gestor.call('POST', '/hr/employees', { name: `Outro ${run}`, position: 'Ajudante', hireDate: '2026-01-01', biometrics: [{ device: 'Principal', code: bio }] })).body.error.code).toBe('BIOMETRIC_TAKEN');
+    expect((await gestor.call('POST', '/hr/employees', { name: `Outro ${run}`, position: 'Ajudante', hireDate: '2026-01-01', biometrics: [{ device: `Armazém ${run}`, code: bio }] })).status).toBe(200);
     // Uma semana de seg. a sex.: seg. atrasado, ter.-qua. sem marcação (qua. justificada), qui.-sex. normais.
     const mon = new Date(Date.UTC(year, 8, 1));
     while (mon.getUTCDay() !== 1) mon.setUTCDate(mon.getUTCDate() + 1);
@@ -93,14 +95,14 @@ describe('RH', () => {
     await gestor.call('POST', `/hr/leaves/${leave.id}/decision`, { status: 'APPROVED' });
     const punches = [
       { id: bio, name: 'X', date: d(0), time: '08:40' }, { id: bio, name: 'X', date: d(0), time: '17:05' },
-      { id: bio, name: 'X', date: d(3), time: '07:55' }, { id: bio, name: 'X', date: d(3), time: '19:00' },
+      { id: bio, name: 'X', date: d(3), time: '07:55' }, { device: `Portão ${run}`, id: '7', name: 'X', date: d(3), time: '19:00' }, // saída noutro relógio
       { id: bio, name: 'X', date: d(4), time: '08:00' }, { id: bio, name: 'X', date: d(4), time: '17:00' },
       { id: 'desconhecido', name: 'Fulano', date: d(0), time: '08:00' },
     ];
     const body = { punches, from: d(0), to: d(4) };
     const preview = (await gestor.call('POST', '/hr/attendance/import', body)).body;
     expect(preview.employees.find((x: { employee: { id: string } }) => x.employee.id === e.id)).toMatchObject({ present: 2, late: 1, absent: 1, overtimeHours: 2 });
-    expect(preview.unmatched).toEqual([{ id: 'desconhecido', name: 'Fulano', punches: 1 }]);
+    expect(preview.unmatched).toEqual([{ id: 'Principal: desconhecido', name: 'Fulano', punches: 1 }]);
     expect(await prisma.attendance.count({ where: { employeeId: e.id, leaveId: null } })).toBe(0); // pré-visualização não grava
     expect((await financeiro.call('POST', '/hr/attendance/import', { ...body, dryRun: false })).status).toBe(403);
     await gestor.call('POST', '/hr/attendance/import', { ...body, dryRun: false });
@@ -116,6 +118,43 @@ describe('RH', () => {
     expect(up.json().attachmentName).toBe('atestado.pdf');
     const link = (await financeiro.call('GET', `/hr/leaves/${leave.id}/attachment`)).body;
     expect((await app.inject({ method: 'GET', url: link.url })).body).toBe('%PDF-1.4 atestado');
+  });
+
+  it('subsídio de chefia, 13.º mês e vale/empréstimo descontados automaticamente', async () => {
+    const p5 = `${year}-05`, p6 = `${year}-06`;
+    const id = (await gestor.call('POST', '/hr/employees', { name: `Chefe ${run}`, position: 'Chefe de secção', hireDate: '2026-01-05', baseSalary: 100_000, headAllowance: 30_000 })).body.id as string;
+    expect((await financeiro.call('POST', '/hr/loans', { employeeId: id, kind: 'LOAN', amount: 50_000, instalment: 20_000, startPeriod: p5, date: `${p5}-02` })).status).toBe(403);
+    const loan = (await gestor.call('POST', '/hr/loans', { employeeId: id, kind: 'LOAN', amount: 50_000, instalment: 20_000, startPeriod: p5, date: `${p5}-02` })).body;
+    expect(await prisma.financialEntry.findUnique({ where: { salaryLoanId: loan.id } })).toMatchObject({ amount: 50_000, type: 'EXPENSE' });
+
+    let run5 = (await gestor.call('POST', '/hr/payroll', { period: p5 })).body;
+    const slip = (r: { payslips: { employeeId: string }[] }) => r.payslips.find((p) => p.employeeId === id) as unknown as Record<string, number>;
+    expect(slip(run5)).toMatchObject({ headAllowance: 30_000, thirteenth: 0, loanDeduction: 20_000, gross: 130_000 });
+    run5 = (await gestor.call('POST', `/hr/payroll/${run5.id}/thirteenth`, { percent: 50 })).body;
+    expect(slip(run5)).toMatchObject({ thirteenth: 50_000, gross: 180_000, loanDeduction: 20_000 }); // recalcular não desconta duas vezes
+    expect((await gestor.call('POST', `/hr/loans/${loan.id}/cancel`)).body.error.code).toBe('LOAN_IN_USE');
+    await gestor.call('POST', `/hr/payroll/${run5.id}/status`, { status: 'APPROVED' });
+    expect((await gestor.call('POST', `/hr/payroll/${run5.id}/thirteenth`, { percent: 100 })).body.error.code).toBe('INVALID_STATE');
+
+    await gestor.call('POST', '/hr/payroll', { period: p6 });
+    const emp = (await gestor.call('GET', `/hr/employees/${id}`)).body;
+    expect(emp.loans[0]).toMatchObject({ repaid: 40_000, balance: 10_000 });
+
+    // Recibo enviado ao trabalhador com link temporário (sem login); link adulterado não abre.
+    await gestor.call('PATCH', `/hr/employees/${id}`, { email: `chefe.${run}@example.com` });
+    const sid = slip(run5).id as unknown as string;
+    expect((await gestor.call('POST', `/hr/payroll/${run5.id}/send`, { payslipIds: [sid] })).body).toMatchObject({ sent: 1, failed: [] });
+    const { payslipToken } = await import('./alerts');
+    const token = payslipToken(sid);
+    const ok = await app.inject({ method: 'GET', url: `/api/hr/recibo/${token}` });
+    expect(ok.statusCode).toBe(200);
+    expect(ok.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    expect((await app.inject({ method: 'GET', url: `/api/hr/recibo/${token.slice(0, -2)}xx` })).statusCode).toBe(404);
+
+    // Assiduidade individual (PDF e Excel).
+    const att = (await financeiro.call('GET', `/hr/employees/${id}/attendance?from=${p5}-01&to=${p5}-28`)).raw;
+    expect(att.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    expect((await financeiro.call('GET', `/hr/employees/${id}/attendance?from=${p5}-01&to=${p5}-28&format=xlsx`)).raw.statusCode).toBe(200);
   });
 
   it('salários pagos por departamento e em parcelas; despesa automática; alertas de atraso', async () => {

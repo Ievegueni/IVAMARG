@@ -1,6 +1,7 @@
 import PDFDocument from 'pdfkit';
 import QRCode from 'qrcode';
 import { env } from '../../lib/env';
+import { companyLogo, drawLogo } from '../../lib/pdf';
 
 type LotLabel = { number: string; qrToken: string; size: string | null; quantity: number; productModel: { reference: string; name: string } };
 
@@ -14,6 +15,7 @@ export async function labelsPdf(po: { number: string; order: { number: string; c
   doc.on('data', (c) => chunks.push(c));
   const done = new Promise<Buffer>((r) => doc.on('end', () => r(Buffer.concat(chunks))));
 
+  const logo = await companyLogo();
   const cols = 2, rows = 5;
   const w = (doc.page.width - 40) / cols;
   const h = (doc.page.height - 40) / rows;
@@ -25,6 +27,7 @@ export async function labelsPdf(po: { number: string; order: { number: string; c
     doc.rect(x + 4, y + 4, w - 8, h - 8).dash(3, { space: 3 }).strokeColor('#bbb').stroke().undash();
     const qr = await QRCode.toBuffer(lotUrl(lot.qrToken), { margin: 1, width: 300, errorCorrectionLevel: 'M' });
     const size = h - 30;
+    drawLogo(doc, logo, x + w - 62, y + h - 30, [50, 18]);
     doc.image(qr, x + 12, y + 15, { width: size, height: size });
     const tx = x + 20 + size;
     const tw = w - size - 36;

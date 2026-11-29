@@ -1,5 +1,6 @@
 import { formatDate, formatDateTime, PO_STATUS, PRIORITY } from '@ivamarg/shared';
 import PDFDocument from 'pdfkit';
+import { companyLogo, drawLogo } from '../../lib/pdf';
 import { getSetting } from '../../lib/settings';
 import type { getPO } from './service';
 
@@ -8,7 +9,7 @@ const qty = (n: number) => n.toLocaleString('pt-PT', { maximumFractionDigits: 3 
 
 /** Ordem de produção para imprimir e acompanhar na fábrica (sem custos): artigos, materiais, lotes por etapa e assinaturas. */
 export async function productionOrderPdf(po: PO): Promise<Buffer> {
-  const company = await getSetting('company.name', '');
+  const [company, logo] = await Promise.all([getSetting('company.name', ''), companyLogo()]);
   const doc = new PDFDocument({ size: 'A4', margin: 40, info: { Title: `Ordem de produção ${po.number}` } });
   const chunks: Buffer[] = [];
   doc.on('data', (c) => chunks.push(c));
@@ -48,8 +49,10 @@ export async function productionOrderPdf(po: PO): Promise<Buffer> {
   };
 
   // Cabeçalho
-  doc.font('Helvetica').fontSize(9).fillColor('#555').text(company, left, 40);
+  const hasLogo = drawLogo(doc, logo, left, 32, [110, 36]);
+  doc.font('Helvetica').fontSize(9).fillColor('#555').text(company, hasLogo ? left + 120 : left, 40);
   doc.text(`Impresso em ${formatDateTime(new Date())}`, left, 40, { width, align: 'right' });
+  doc.y = Math.max(doc.y, hasLogo ? 72 : 0);
   doc.moveDown(0.8).font('Helvetica-Bold').fontSize(18).fillColor('#000').text(`Ordem de produção ${po.number}`, left);
   doc.moveDown(0.4);
   const info: [string, string][] = [
@@ -101,12 +104,14 @@ export async function productionOrderPdf(po: PO): Promise<Buffer> {
     );
   }
 
-  if (doc.y > bottom() - 70) doc.addPage();
-  const sy = Math.max(doc.y + 30, bottom() - 50);
-  for (const [i, label] of ['Responsável de produção', 'Controlo de qualidade', 'Data'].entries()) {
+  // Assinaturas, cada uma com a sua data.
+  if (doc.y > bottom() - 80) doc.addPage();
+  const sy = Math.max(doc.y + 30, bottom() - 60);
+  for (const [i, label] of ['Responsável de produção', 'Controlo de qualidade', 'Recebido por'].entries()) {
     const x = left + i * (width / 3);
     doc.moveTo(x, sy).lineTo(x + width / 3 - 20, sy).strokeColor('#000').stroke();
     doc.font('Helvetica').fontSize(8).fillColor('#555').text(label, x, sy + 4);
+    doc.text('Data: ____/____/________', x, sy + 20);
   }
   doc.end();
   return done;

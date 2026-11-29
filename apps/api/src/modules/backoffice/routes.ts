@@ -1,4 +1,4 @@
-import { businessLineCreateSchema, businessLineSchema, featureFlagUpdateSchema, pipelineStageSchema, payrollRulesSchema, settingUpdateSchema } from '@ivamarg/shared';
+import { businessLineCreateSchema, businessLineSchema, featureFlagUpdateSchema, pipelineStageSchema, payrollRulesSchema, settingUpdateSchema, shiftsSchema } from '@ivamarg/shared';
 import { AppError } from '../../lib/errors';
 import type { FastifyInstance } from 'fastify';
 import { audit, ctxOf } from '../../lib/audit';
@@ -16,6 +16,7 @@ export async function backofficeRoutes(app: FastifyInstance) {
   app.patch<{ Params: { key: string } }>('/settings/:key', edit, async (req) => {
     const { value } = settingUpdateSchema.parse(req.body);
     if (req.params.key === 'hr.payroll') payrollRulesSchema.parse(value);
+    if (req.params.key === 'hr.shifts') shiftsSchema.parse(value);
     const before = await prisma.setting.findUnique({ where: { key: req.params.key } });
     if (!before) throw notFound('Configuração');
     const after = await prisma.setting.update({ where: { key: before.key }, data: { value: value as object } });
@@ -28,6 +29,9 @@ export async function backofficeRoutes(app: FastifyInstance) {
     proposalValidityDays: await getSetting('proposals.validityDays', 30),
     approvalThreshold: await getSetting('proposals.approvalThreshold', 0),
     orderSizes: await getSetting<string[]>('orders.sizes', []),
+    shifts: await getSetting<{ code: string; name: string; start: string; end: string }[]>('hr.shifts', []),
+    biometricDevices: await getSetting<string[]>('hr.biometricDevices', ['Principal']),
+    idleMinutes: await getSetting('auth.idleMinutes', 30),
   }));
 
   // ── Feature flags ──

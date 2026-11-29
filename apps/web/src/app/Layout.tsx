@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation } from 'react-router-dom';
+import { IdleLogout } from '../components/IdleLogout';
 import { NotificationBell } from '../components/NotificationBell';
 import { CallBar } from '../modules/communication/calls';
 import { useAuth } from './auth';
@@ -226,6 +227,7 @@ export function Layout() {
   return (
     <div className="min-h-screen bg-brand">
       <CallBar />
+      <IdleLogout />
       {/* Telemóvel/tablet: barra superior + gaveta */}
       <header className="sticky top-0 z-30 flex h-14 print:hidden items-center justify-between bg-slate-900 px-4 text-white lg:hidden">
         <button type="button" onClick={() => setMobileOpen(true)} aria-label="Abrir menu" className="-ml-2 rounded-lg p-2 hover:bg-white/10"><Menu size={22} /></button>

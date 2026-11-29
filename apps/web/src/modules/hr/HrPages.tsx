@@ -1,4 +1,4 @@
-import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, formatDate, parseBiometric, PAYMENT_METHODS, salaryInstalment, formatKz, LEAVE_STATUS, LEAVE_TYPES, PAYROLL_STATUS } from '@ivamarg/shared';
+import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, formatDate, LOAN_KINDS, parseBiometric, PAYMENT_METHODS, salaryInstalment, formatKz, LEAVE_STATUS, LEAVE_TYPES, PAYROLL_STATUS } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
@@ -8,22 +8,24 @@ import { DocumentsPanel } from '../documents/DocumentsPage';
 import { parseCsv } from '../../components/ImportWizard';
 import { api, openFile, toQuery, upload } from '../../lib/api';
 import { errMsg, localDate, toDateInput } from '../../lib/format';
+import { useAppSettings } from '../../lib/options';
 import { useAction, useApi, type Page } from '../../lib/useApi';
 
 type Employee = {
   id: string; number: string; name: string; bi: string | null; nif: string | null; inssNumber: string | null; birthDate: string | null; phone: string | null; email: string | null; address: string | null;
   position: string; department: string | null; hireDate: string; contractType: keyof typeof CONTRACT_TYPES; contractEnd: string | null;
-  baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; vacationDays: number; bank: string | null; iban: string | null;
-  status: keyof typeof EMPLOYEE_STATUS; operatorId: string | null; biometricId: string | null; operator: { id: string; code: string; name: string } | null; notes: string | null;
+  baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; headAllowance: number; vacationDays: number; bank: string | null; iban: string | null;
+  status: keyof typeof EMPLOYEE_STATUS; operatorId: string | null; shift: string | null; biometrics: { device: string; code: string }[]; operator: { id: string; code: string; name: string } | null; notes: string | null;
 };
 type Leave = { id: string; type: keyof typeof LEAVE_TYPES; startDate: string; endDate: string; days: number; status: keyof typeof LEAVE_STATUS; reason: string | null; comment: string | null; attachmentName: string | null; employee?: { id: string; number: string; name: string } };
 type Slip = {
-  id: string; employeeId: string; baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; overtimeHours: number; overtimePay: number;
-  absences: number; absenceDeduction: number; piecePay: number; bonus: number; otherDeductions: number; gross: number; inssEmployee: number; inssEmployer: number; irt: number; net: number; notes: string | null;
+  id: string; employeeId: string; baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; headAllowance: number; thirteenth: number; overtimeHours: number; overtimePay: number;
+  absences: number; absenceDeduction: number; piecePay: number; bonus: number; otherDeductions: number; loanDeduction: number; gross: number; inssEmployee: number; inssEmployer: number; irt: number; net: number; notes: string | null;
   paid: number; payments?: { id: string; amount: number; method: keyof typeof PAYMENT_METHODS; paidAt: string; reference: string | null; cancelledAt: string | null }[];
   employee: { id: string; number: string; name: string; position: string; department?: string | null };
   run?: { id: string; period: string; status: keyof typeof PAYROLL_STATUS };
 };
+type Loan = { id: string; kind: keyof typeof LOAN_KINDS; amount: number; instalment: number; startPeriod: string; date: string; notes: string | null; cancelledAt: string | null; repaid: number; balance: number; deductions: { period: string; amount: number }[] };
 type Totals = { gross: number; net: number; paid: number; inss: number; irt: number; employerCost: number };
 type Run = { id: string; period: string; status: keyof typeof PAYROLL_STATUS; count: number } & Totals;
 
@@ -69,24 +71,26 @@ export function EmployeesList() {
 function EmployeeForm({ emp, onClose, onSaved }: { emp: Employee | null; onClose: () => void; onSaved: (e: Employee) => void }) {
   const { can } = useAuth();
   const operators = useApi<{ id: string; code: string; name: string }[]>(can('production.view') ? '/production/config/operators' : null);
+  const cfg = useAppSettings().data;
+  const [bios, setBios] = useState(emp?.biometrics ?? []);
   const [f, setF] = useState({
     name: emp?.name ?? '', bi: emp?.bi ?? '', nif: emp?.nif ?? '', inssNumber: emp?.inssNumber ?? '', birthDate: toDateInput(emp?.birthDate), phone: emp?.phone ?? '', email: emp?.email ?? '', address: emp?.address ?? '',
     position: emp?.position ?? '', department: emp?.department ?? '', hireDate: toDateInput(emp?.hireDate) || localDate(), contractType: emp?.contractType ?? 'EFFECTIVE', contractEnd: toDateInput(emp?.contractEnd),
-    baseSalary: emp?.baseSalary ?? 0, mealAllowance: emp?.mealAllowance ?? 0, transportAllowance: emp?.transportAllowance ?? 0, otherAllowances: emp?.otherAllowances ?? 0, vacationDays: emp?.vacationDays ?? 22,
-    bank: emp?.bank ?? '', iban: emp?.iban ?? '', status: emp?.status ?? 'ACTIVE', operatorId: emp?.operatorId ?? '', biometricId: emp?.biometricId ?? '', notes: emp?.notes ?? '',
+    baseSalary: emp?.baseSalary ?? 0, mealAllowance: emp?.mealAllowance ?? 0, transportAllowance: emp?.transportAllowance ?? 0, otherAllowances: emp?.otherAllowances ?? 0, headAllowance: emp?.headAllowance ?? 0, vacationDays: emp?.vacationDays ?? 22,
+    bank: emp?.bank ?? '', iban: emp?.iban ?? '', status: emp?.status ?? 'ACTIVE', operatorId: emp?.operatorId ?? '', shift: emp?.shift ?? '', notes: emp?.notes ?? '',
   });
   const [error, setError] = useState('');
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: typeof f[k] === 'number' ? Number(e.target.value) : e.target.value });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { ...f, birthDate: f.birthDate || null, contractEnd: f.contractEnd || null };
+    const body = { ...f, birthDate: f.birthDate || null, contractEnd: f.contractEnd || null, biometrics: bios.filter((b) => b.code.trim()) };
     try {
       onSaved(await api<Employee>(emp ? `/hr/employees/${emp.id}` : '/hr/employees', { method: emp ? 'PATCH' : 'POST', body }));
     } catch (err) {
       setError(errMsg(err));
     }
   };
-  const kz = (k: 'baseSalary' | 'mealAllowance' | 'transportAllowance' | 'otherAllowances', label: string) => (
+  const kz = (k: 'baseSalary' | 'mealAllowance' | 'transportAllowance' | 'otherAllowances' | 'headAllowance', label: string) => (
     <Field label={label}><Input type="number" min={0} step={1} value={f[k]} onChange={set(k)} /></Field>
   );
   return (
@@ -113,7 +117,7 @@ function EmployeeForm({ emp, onClose, onSaved }: { emp: Employee | null; onClose
           <Field label="Tipo de contrato"><Select value={f.contractType} onChange={set('contractType')}>{Object.entries(CONTRACT_TYPES).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
           <Field label="Fim do contrato"><Input type="date" value={f.contractEnd} onChange={set('contractEnd')} /></Field>
           <Field label="Dias de férias por ano"><Input type="number" min={0} max={60} value={f.vacationDays} onChange={set('vacationDays')} /></Field>
-          <Field label="N.º no relógio biométrico"><Input value={f.biometricId} onChange={set('biometricId')} placeholder="sJobNo" /></Field>
+          <Field label="Turno"><Select value={f.shift} onChange={set('shift')}><option value="">Horário geral</option>{cfg?.shifts.map((s) => <option key={s.code} value={s.code}>{s.name} ({s.start}-{s.end})</option>)}</Select></Field>
           {operators.data && (
             <div className="sm:col-span-2">
               <Field label="Operador da fábrica (produção à peça entra no salário)">
@@ -122,11 +126,24 @@ function EmployeeForm({ emp, onClose, onSaved }: { emp: Employee | null; onClose
             </div>
           )}
         </fieldset>
-        <fieldset className="grid gap-4 sm:grid-cols-4">
+        <fieldset className="space-y-2">
+          <legend className="mb-2 text-sm font-semibold text-slate-700">Relógios biométricos (n.º do trabalhador em cada relógio)</legend>
+          {bios.map((b, i) => (
+            <div key={i} className="flex gap-2">
+              <Select className="max-w-56" value={b.device} onChange={(e) => setBios(bios.map((x, j) => (j === i ? { ...x, device: e.target.value } : x)))}>
+                {[...new Set([...(cfg?.biometricDevices ?? []), b.device])].map((d) => <option key={d} value={d}>{d}</option>)}
+              </Select>
+              <Input className="max-w-40" placeholder="sJobNo" value={b.code} onChange={(e) => setBios(bios.map((x, j) => (j === i ? { ...x, code: e.target.value } : x)))} />
+              <Button type="button" variant="secondary" onClick={() => setBios(bios.filter((_, j) => j !== i))}>Remover</Button>
+            </div>
+          ))}
+          <Button type="button" variant="secondary" onClick={() => setBios([...bios, { device: cfg?.biometricDevices[0] ?? 'Principal', code: '' }])}>+ Relógio</Button>
+        </fieldset>
+        <fieldset className="grid gap-4 sm:grid-cols-5">
           <legend className="mb-2 text-sm font-semibold text-slate-700">Remuneração mensal (Kz)</legend>
-          {kz('baseSalary', 'Salário base')}{kz('mealAllowance', 'Sub. alimentação')}{kz('transportAllowance', 'Sub. transporte')}{kz('otherAllowances', 'Outros subsídios')}
+          {kz('baseSalary', 'Salário base')}{kz('mealAllowance', 'Sub. alimentação')}{kz('transportAllowance', 'Sub. transporte')}{kz('headAllowance', 'Sub. de chefia')}{kz('otherAllowances', 'Outros subsídios')}
           <Field label="Banco"><Input value={f.bank} onChange={set('bank')} /></Field>
-          <div className="sm:col-span-3"><Field label="IBAN"><Input value={f.iban} onChange={set('iban')} placeholder="AO06 …" /></Field></div>
+          <div className="sm:col-span-4"><Field label="IBAN"><Input value={f.iban} onChange={set('iban')} placeholder="AO06 …" /></Field></div>
         </fieldset>
         <Field label="Notas"><Textarea value={f.notes} onChange={set('notes')} /></Field>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
@@ -139,10 +156,14 @@ export function EmployeeDetail() {
   const { id } = useParams() as { id: string };
   const { can } = useAuth();
   const navigate = useNavigate();
-  const res = useApi<Employee & { leaves: Leave[]; payslips: Slip[]; vacation: { year: number; entitled: number; used: number; pending: number; available: number } }>(`/hr/employees/${id}`);
+  const shifts = useAppSettings().data?.shifts;
+  const res = useApi<Employee & { leaves: Leave[]; payslips: Slip[]; loans: Loan[]; vacation: { year: number; entitled: number; used: number; pending: number; available: number } }>(`/hr/employees/${id}`);
   const [editing, setEditing] = useState(false);
   const [leave, setLeave] = useState(false);
   const [removing, setRemoving] = useState(false);
+  const [lending, setLending] = useState(false);
+  const [cancelLoan, setCancelLoan] = useState<string | null>(null);
+  const [att, setAtt] = useState({ from: `${thisMonth()}-01`, to: localDate() });
   const e = res.data;
   if (res.error) return <Alert>{res.error}</Alert>;
   if (!e) return <div className="text-slate-500">A carregar…</div>;
@@ -150,7 +171,8 @@ export function EmployeeDetail() {
     ['Função', [e.position, e.department].filter(Boolean).join(' / ')], ['Estado', <Badge tone={statusTone(e.status)}>{EMPLOYEE_STATUS[e.status]}</Badge>],
     ['Admissão', formatDate(e.hireDate)], ['Contrato', `${CONTRACT_TYPES[e.contractType]}${e.contractEnd ? ` até ${formatDate(e.contractEnd)}` : ''}`],
     ['BI', e.bi], ['NIF', e.nif], ['Segurança Social', e.inssNumber], ['Telefone', e.phone], ['Email', e.email], ['Morada', e.address],
-    ['Banco / IBAN', [e.bank, e.iban].filter(Boolean).join(' ')], ['Operador', e.operator && `${e.operator.code} - ${e.operator.name}`], ['N.º biométrico', e.biometricId],
+    ['Banco / IBAN', [e.bank, e.iban].filter(Boolean).join(' ')], ['Operador', e.operator && `${e.operator.code} - ${e.operator.name}`],
+    ['Turno', e.shift && (shifts?.find((s) => s.code === e.shift)?.name ?? e.shift)], ['Relógios biométricos', e.biometrics.map((b) => `${b.device}: ${b.code}`).join(' · ')],
   ];
   return (
     <>
@@ -162,7 +184,7 @@ export function EmployeeDetail() {
         </div>
       } />
       <div className="mb-6 grid grid-cols-2 gap-3 lg:grid-cols-5">
-        {([['Salário base', e.baseSalary], ['Subsídios', e.mealAllowance + e.transportAllowance + e.otherAllowances]] as const).map(([l, v]) => (
+        {([['Salário base', e.baseSalary], ['Subsídios', e.mealAllowance + e.transportAllowance + e.otherAllowances + e.headAllowance]] as const).map(([l, v]) => (
           <Card key={l} className="p-4"><div className="text-xs text-slate-500">{l}</div><div className="text-lg font-semibold">{formatKz(v)}</div></Card>
         ))}
         {([['Férias ' + e.vacation.year, `${e.vacation.entitled} dias`], ['Gozadas', `${e.vacation.used} dias`], ['Disponíveis', `${e.vacation.available} dias${e.vacation.pending ? ` (${e.vacation.pending} pendentes)` : ''}`]] as const).map(([l, v]) => (
@@ -192,16 +214,86 @@ export function EmployeeDetail() {
           </Table>
         </Card>
       </div>
+      <div className="mt-6 grid gap-6 lg:grid-cols-2">
+        <Card>
+          <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+            <h2 className="font-semibold">Vales e empréstimos</h2>
+            {can('hr.approve') && <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setLending(true)}>Novo</Button>}
+          </div>
+          <Table head={['Data', 'Tipo', 'Valor', 'Desconto/mês', 'Descontado', 'Em dívida', '']} empty={!e.loans.length}>
+            {e.loans.map((l) => (
+              <tr key={l.id} className={l.cancelledAt ? 'text-slate-400 line-through' : ''}>
+                <Td>{formatDate(l.date)}</Td><Td>{LOAN_KINDS[l.kind]}<div className="text-xs text-slate-500">desde {l.startPeriod}{l.notes && ` · ${l.notes}`}</div></Td>
+                <Td className="text-right">{formatKz(l.amount)}</Td><Td className="text-right">{formatKz(l.instalment)}</Td>
+                <Td className="text-right">{formatKz(l.repaid)}{l.deductions.length > 0 && <div className="text-xs text-slate-500">{l.deductions.map((d) => d.period).join(', ')}</div>}</Td>
+                <Td className={`text-right font-medium ${l.balance && !l.cancelledAt ? 'text-amber-700' : ''}`}>{formatKz(l.cancelledAt ? 0 : l.balance)}</Td>
+                <Td>{can('hr.approve') && !l.cancelledAt && !l.repaid && <button className="cursor-pointer text-xs text-red-600 hover:underline" onClick={() => setCancelLoan(l.id)}>Anular</button>}</Td>
+              </tr>
+            ))}
+          </Table>
+        </Card>
+        {can('hr.export') && (
+          <Card className="p-4">
+            <h2 className="mb-3 font-semibold">Assiduidade (descarregar)</h2>
+            <div className="flex flex-wrap items-end gap-3">
+              <Field label="De"><Input type="date" value={att.from} onChange={(x) => setAtt({ ...att, from: x.target.value })} /></Field>
+              <Field label="Até"><Input type="date" value={att.to} onChange={(x) => setAtt({ ...att, to: x.target.value })} /></Field>
+              <Button variant="secondary" onClick={() => openFile(`/hr/employees/${e.id}/attendance${toQuery({ ...att, format: 'pdf' })}`)}>PDF</Button>
+              <Button variant="secondary" onClick={() => openFile(`/hr/employees/${e.id}/attendance${toQuery({ ...att, format: 'xlsx' })}`)}>Excel</Button>
+            </div>
+          </Card>
+        )}
+      </div>
       <div className="mt-6">
         <h2 className="mb-1 font-semibold">Documentos</h2>
         <p className="mb-3 text-sm text-slate-500">BI, carta de condução, certificados… Com data de validade, o trabalhador recebe uma mensagem para o actualizar antes de expirar.</p>
         <DocumentsPanel entity="Employee" entityId={e.id} />
       </div>
       {editing && <EmployeeForm emp={e} onClose={() => setEditing(false)} onSaved={() => { setEditing(false); res.reload(); }} />}
+      {lending && <LoanForm employeeId={e.id} onClose={() => setLending(false)} onSaved={() => { setLending(false); res.reload(); }} />}
+      {cancelLoan && <ConfirmModal danger title="Anular vale/empréstimo" message="A despesa correspondente é removida." onClose={() => setCancelLoan(null)}
+        onConfirm={async () => { await api(`/hr/loans/${cancelLoan}/cancel`, { method: 'POST' }); res.reload(); }} />}
       {leave && <LeaveForm employeeId={e.id} onClose={() => setLeave(false)} onSaved={() => { setLeave(false); res.reload(); }} />}
       {removing && <ConfirmModal danger title="Eliminar trabalhador" message={`${e.name} deixa de aparecer nas listas. O histórico (assiduidade, recibos) é mantido.`} onClose={() => setRemoving(false)}
         onConfirm={async () => { await api(`/hr/employees/${e.id}`, { method: 'DELETE' }); navigate('/rh/trabalhadores'); }} />}
     </>
+  );
+}
+
+/** Vale (desconta tudo na folha indicada) ou empréstimo (desconto mensal até saldar). */
+function LoanForm({ employeeId, onClose, onSaved }: { employeeId: string; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ kind: 'ADVANCE', amount: 0, instalment: 0, startPeriod: thisMonth(), date: localDate(), method: 'CASH', notes: '' });
+  const [error, setError] = useState('');
+  const loan = f.kind === 'LOAN';
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api('/hr/loans', { method: 'POST', body: { ...f, employeeId, instalment: loan ? f.instalment || null : null } });
+      onSaved();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+  return (
+    <Modal open title="Vale / empréstimo salarial" onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Tipo"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(LOAN_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+          <Field label="Valor (Kz)"><Input type="number" min={1} step={1} required value={f.amount || ''} onChange={(e) => setF({ ...f, amount: Number(e.target.value) })} /></Field>
+          {loan && <Field label="Desconto por mês (Kz)"><Input type="number" min={1} step={1} required value={f.instalment || ''} onChange={(e) => setF({ ...f, instalment: Number(e.target.value) })} /></Field>}
+          <Field label="Descontar a partir da folha de"><Input type="month" required value={f.startPeriod} onChange={(e) => setF({ ...f, startPeriod: e.target.value })} /></Field>
+          <Field label="Data de entrega"><Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+          <Field label="Método"><Select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{Object.entries(PAYMENT_METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+        </div>
+        <Field label="Notas"><Input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <p className="text-xs text-slate-500">
+          {loan && f.amount && f.instalment ? `${Math.ceil(f.amount / f.instalment)} prestações. ` : ''}
+          O desconto é feito automaticamente ao processar a folha (nunca deixa o líquido negativo). A entrega é lançada como despesa "Adiantamentos a trabalhadores".
+        </p>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Registar</Button></div>
+      </form>
+    </Modal>
   );
 }
 
@@ -307,8 +399,13 @@ type BioReport = {
 };
 
 /** Exportação do relógio (CSV/Excel) → marcações lidas no browser → cálculo e gravação no servidor. */
+type Punch = ReturnType<typeof parseBiometric>[number] & { device: string };
+
 function BiometricImport() {
-  const [punches, setPunches] = useState<ReturnType<typeof parseBiometric>>([]);
+  const devices = useAppSettings().data?.biometricDevices ?? ['Principal'];
+  const [device, setDevice] = useState('');
+  const [files, setFiles] = useState<{ name: string; device: string; punches: Punch[] }[]>([]);
+  const punches = files.flatMap((f) => f.punches);
   const [range, setRange] = useState({ from: '', to: '' });
   const [report, setReport] = useState<BioReport>();
   const [saved, setSaved] = useState(false);
@@ -325,17 +422,21 @@ function BiometricImport() {
       setBusy(false);
     }
   };
+  // Um ficheiro por relógio; as marcações de todos juntam-se (ex.: entrada num relógio, saída noutro).
   const load = async (file: File) => {
     setReport(undefined); setSaved(false); setError('');
     try {
       const matrix = file.name.toLowerCase().endsWith('.csv') ? parseCsv(await file.text()) : ((await readSheet(file)) as unknown[][]);
-      const p = parseBiometric(matrix);
+      const dev = device || devices[0];
+      const p = parseBiometric(matrix).map((x) => ({ ...x, device: dev }));
       if (!p.length) return setError('O ficheiro não tem marcações válidas.');
-      const dates = p.map((x) => x.date).sort();
-      // Por defeito o último mês do ficheiro (ficheiros do relógio trazem todo o histórico).
+      const next = [...files.filter((f) => f.device !== dev), { name: file.name, device: dev, punches: p }];
+      const all = next.flatMap((f) => f.punches);
+      const dates = all.map((x) => x.date).sort();
+      // Por defeito o último mês dos ficheiros (ficheiros do relógio trazem todo o histórico).
       const r = { from: dates[dates.length - 1].slice(0, 8) + '01', to: dates[dates.length - 1] };
-      setPunches(p); setRange(r);
-      await send(p, r, true);
+      setFiles(next); setRange(r);
+      await send(all, r, true);
     } catch (e) {
       setError(errMsg(e));
     }
@@ -344,14 +445,26 @@ function BiometricImport() {
   return (
     <div className="space-y-4">
       <Card className="space-y-3 p-5 text-sm">
-        <p>Carregue o ficheiro exportado do relógio biométrico (CSV ou Excel, com as colunas <b>sJobNo</b>, <b>Date</b> e <b>Time</b>). Cada trabalhador é reconhecido pelo <b>N.º no relógio biométrico</b> da ficha.</p>
-        <p className="text-slate-500">Entrada = 1.ª marcação do dia, saída = última. Atraso, horas extra e faltas (dias úteis sem marcação) são calculados pelo horário definido no backoffice (RH: horário). Faltas justificadas, férias e doença já registadas não são alteradas. Nada é gravado até confirmar.</p>
-        <input type="file" accept=".csv,.xlsx" onChange={(e) => e.target.files?.[0] && load(e.target.files[0])} className="text-sm" />
+        <p>Escolha o relógio e carregue o ficheiro exportado (CSV ou Excel, com as colunas <b>sJobNo</b>, <b>Date</b> e <b>Time</b>). Repita para cada relógio: as marcações juntam-se. Cada trabalhador é reconhecido pelo seu n.º nesse relógio (ficha do trabalhador).</p>
+        <p className="text-slate-500">Entrada = 1.ª marcação do dia, saída = última. Atraso, horas extra e faltas (dias úteis sem marcação) são calculados pelo turno do trabalhador ou pelo horário geral (backoffice). Faltas justificadas, férias e doença já registadas não são alteradas. Nada é gravado até confirmar.</p>
+        <div className="flex flex-wrap items-center gap-3">
+          <Select className="max-w-56" value={device || devices[0]} onChange={(e) => setDevice(e.target.value)} aria-label="Relógio">{devices.map((d) => <option key={d} value={d}>{d}</option>)}</Select>
+          <input type="file" accept=".csv,.xlsx" onChange={(e) => { if (e.target.files?.[0]) load(e.target.files[0]); e.target.value = ''; }} className="text-sm" />
+        </div>
+        {files.length > 0 && (
+          <div className="flex flex-wrap gap-2">
+            {files.map((f) => (
+              <Badge key={f.device} tone="slate">{f.device}: {f.name} ({f.punches.length})
+                <button className="ml-1 cursor-pointer" aria-label="Remover" onClick={() => { const next = files.filter((x) => x.device !== f.device); setFiles(next); setReport(undefined); if (next.length && range.from) send(next.flatMap((x) => x.punches), range, true); }}>×</button>
+              </Badge>
+            ))}
+          </div>
+        )}
         {punches.length > 0 && (
           <div className="flex flex-wrap items-end gap-3">
             <Field label="De"><Input type="date" value={range.from} onChange={setR('from')} /></Field>
             <Field label="Até"><Input type="date" value={range.to} onChange={setR('to')} /></Field>
-            <span className="pb-2 text-slate-500">{punches.length} marcações no ficheiro</span>
+            <span className="pb-2 text-slate-500">{punches.length} marcações</span>
           </div>
         )}
       </Card>
@@ -361,7 +474,7 @@ function BiometricImport() {
           {report.unmatched.length > 0 && (
             <Card className="p-4 text-sm">
               <h3 className="mb-2 font-semibold text-amber-700">N.º do relógio sem trabalhador ({report.unmatched.length}) - marcações ignoradas</h3>
-              <p className="mb-2 text-slate-500">Preencha o "N.º no relógio biométrico" na ficha do trabalhador e volte a carregar o ficheiro.</p>
+              <p className="mb-2 text-slate-500">Acrescente o n.º desse relógio na ficha do trabalhador e volte a carregar o ficheiro.</p>
               <div className="flex flex-wrap gap-2">{report.unmatched.map((u) => <Badge key={u.id} tone="amber">{u.id}{u.name && ` · ${u.name}`} ({u.punches})</Badge>)}</div>
             </Card>
           )}
@@ -561,12 +674,14 @@ export function PayrollList() {
 export function PayrollDetail() {
   const { id } = useParams() as { id: string };
   const { can } = useAuth();
-  const res = useApi<{ id: string; period: string; status: keyof typeof PAYROLL_STATUS; payslips: Slip[]; totals: Totals }>(`/hr/payroll/${id}`);
+  const res = useApi<{ id: string; period: string; status: keyof typeof PAYROLL_STATUS; thirteenthPercent: number; payslips: Slip[]; totals: Totals }>(`/hr/payroll/${id}`);
   const { error, act } = useAction(res.reload);
   const [editing, setEditing] = useState<Slip | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [paying, setPaying] = useState(false);
   const [history, setHistory] = useState<Slip | null>(null);
+  const [pct13, setPct13] = useState<number | null>(null);
+  const [sent, setSent] = useState('');
   const r = res.data;
   if (res.error) return <Alert>{res.error}</Alert>;
   if (!r) return <div className="text-slate-500">A carregar…</div>;
@@ -576,6 +691,12 @@ export function PayrollDetail() {
   const departments = [...new Set(unpaid.map((p) => p.employee.department || 'Sem departamento'))].sort();
   const toggle = (id: string) => setSelected(selected.includes(id) ? selected.filter((x) => x !== id) : [...selected, id]);
   const reload = () => { setSelected([]); res.reload(); };
+  const send = async (payslipIds: string[]) => {
+    setSent('');
+    const x = await api<{ sent: number; failed: string[] }>(`/hr/payroll/${r.id}/send`, { method: 'POST', body: { payslipIds } }).catch((err) => ({ sent: 0, failed: [errMsg(err)] }));
+    setSent(`Recibo enviado a ${x.sent} trabalhador(es).${x.failed.length ? ` Sem telefone/email ou mensagem desligada: ${x.failed.join(', ')}.` : ''}`);
+  };
+  const paidSlips = r.payslips.filter((p) => p.paid > 0);
   return (
     <>
       <PageHeader title={`Folha de salários ${r.period}`} actions={
@@ -584,10 +705,17 @@ export function PayrollDetail() {
           {can('hr.export') && <Button variant="secondary" onClick={() => openFile(`/hr/payroll/${r.id}/pdf`)}>Recibos (PDF)</Button>}
           {can('hr.approve') && draft && <Button onClick={() => act(`/hr/payroll/${r.id}/status`, 'POST', { status: 'APPROVED' })}>Aprovar</Button>}
           {can('hr.approve') && r.status === 'APPROVED' && <Button variant="secondary" onClick={() => act(`/hr/payroll/${r.id}/status`, 'POST', { status: 'DRAFT' })}>Reabrir</Button>}
-
+          {can('hr.approve') && paidSlips.length > 0 && <Button variant="secondary" onClick={() => send(paidSlips.map((p) => p.id))}>Enviar recibos aos pagos ({paidSlips.length})</Button>}
         </div>
       } />
-      <div className="mb-4"><Alert>{error}</Alert></div>
+      <div className="mb-4"><Alert tone={sent && !error ? 'success' : undefined}>{error || sent}</Alert></div>
+      {can('hr.edit') && draft && (
+        <Card className="mb-4 flex flex-wrap items-end gap-3 p-4 text-sm">
+          <Field label="13.º mês (% do salário base)"><Input type="number" min={0} max={100} step={1} className="w-32" value={pct13 ?? r.thirteenthPercent} onChange={(e) => setPct13(Number(e.target.value))} /></Field>
+          <Button variant="secondary" disabled={pct13 === null || pct13 === r.thirteenthPercent} onClick={async () => { if (await act(`/hr/payroll/${r.id}/thirteenth`, 'POST', { percent: pct13 })) setPct13(null); }}>Aplicar</Button>
+          <span className="pb-2 text-slate-500">Entra no ilíquido (com INSS e IRT). Vales e empréstimos são descontados automaticamente.</span>
+        </Card>
+      )}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
         <Card className="p-4"><div className="text-xs text-slate-500">Estado</div><Badge tone={statusTone(r.status)}>{PAYROLL_STATUS[r.status]}</Badge></Card>
         {([['Ilíquido', r.totals.gross], ['INSS (3% + 8%)', r.totals.inss], ['IRT', r.totals.irt], ['Líquido a pagar', r.totals.net], ['Pago', r.totals.paid], ['Em falta', r.totals.net - r.totals.paid], ['Custo empresa', r.totals.employerCost]] as const).map(([l, v]) => (
@@ -607,15 +735,16 @@ export function PayrollDetail() {
         </Card>
       )}
       <Card className="[&_td]:whitespace-nowrap">
-        <Table head={[...(payable ? [''] : []), 'Trabalhador', 'Base', 'Subsídios', 'Extra', 'Peça', 'Prémios', 'Faltas', 'Ilíquido', 'INSS', 'IRT', 'Outros desc.', 'Líquido', 'Pago', '']} empty={!r.payslips.length}>
+        <Table head={[...(payable ? [''] : []), 'Trabalhador', 'Base', 'Subsídios', '13.º', 'Extra', 'Peça', 'Prémios', 'Faltas', 'Ilíquido', 'INSS', 'IRT', 'Vales', 'Outros desc.', 'Líquido', 'Pago', '']} empty={!r.payslips.length}>
           {r.payslips.map((p) => (
             <tr key={p.id}>
               {payable && <Td>{p.paid < p.net && <input type="checkbox" aria-label={`Seleccionar ${p.employee.name}`} checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />}</Td>}
               <Td><Link className="font-medium text-brand-600 hover:underline" to={`/rh/trabalhadores/${p.employee.id}`}>{p.employee.name}</Link><div className="text-xs text-slate-500">{[p.employee.position, p.employee.department].filter(Boolean).join(' · ')}</div></Td>
-              <Td className="text-right">{formatKz(p.baseSalary)}</Td><Td className="text-right">{formatKz(p.mealAllowance + p.transportAllowance + p.otherAllowances)}</Td>
+              <Td className="text-right">{formatKz(p.baseSalary)}</Td><Td className="text-right">{formatKz(p.mealAllowance + p.transportAllowance + p.otherAllowances + p.headAllowance)}</Td>
+              <Td className="text-right">{p.thirteenth ? formatKz(p.thirteenth) : '-'}</Td>
               <Td className="text-right">{p.overtimePay ? formatKz(p.overtimePay) : '-'}</Td><Td className="text-right">{p.piecePay ? formatKz(p.piecePay) : '-'}</Td><Td className="text-right">{p.bonus ? formatKz(p.bonus) : '-'}</Td>
               <Td className="text-right text-red-700">{p.absenceDeduction ? `-${formatKz(p.absenceDeduction)}` : '-'}</Td>
-              <Td className="text-right">{formatKz(p.gross)}</Td><Td className="text-right">{formatKz(p.inssEmployee)}</Td><Td className="text-right">{formatKz(p.irt)}</Td><Td className="text-right">{p.otherDeductions ? formatKz(p.otherDeductions) : '-'}</Td>
+              <Td className="text-right">{formatKz(p.gross)}</Td><Td className="text-right">{formatKz(p.inssEmployee)}</Td><Td className="text-right">{formatKz(p.irt)}</Td><Td className="text-right">{p.loanDeduction ? formatKz(p.loanDeduction) : '-'}</Td><Td className="text-right">{p.otherDeductions ? formatKz(p.otherDeductions) : '-'}</Td>
               <Td className="text-right font-semibold">{formatKz(p.net)}</Td>
               <Td className="text-right">
                 {p.payments?.length ? <button className={`cursor-pointer hover:underline ${p.paid >= p.net ? 'text-green-700' : 'text-amber-700'}`} onClick={() => setHistory(p)}>{formatKz(p.paid)}</button> : '-'}
@@ -623,6 +752,7 @@ export function PayrollDetail() {
               <Td className="whitespace-nowrap">
                 {can('hr.edit') && draft && <button className="mr-3 cursor-pointer text-brand-600 hover:underline" onClick={() => setEditing(p)}>Ajustar</button>}
                 {can('hr.export') && <button className="cursor-pointer text-brand-600 hover:underline" onClick={() => openFile(`/hr/payroll/${r.id}/pdf?employeeId=${p.employeeId}`)}>PDF</button>}
+                {can('hr.approve') && p.paid > 0 && <button className="ml-3 cursor-pointer text-brand-600 hover:underline" onClick={() => send([p.id])}>Enviar</button>}
               </Td>
             </tr>
           ))}

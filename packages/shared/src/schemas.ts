@@ -480,12 +480,14 @@ export const employeeSchema = z.object({
   mealAllowance: kzInt,
   transportAllowance: kzInt,
   otherAllowances: kzInt,
+  headAllowance: kzInt,
   vacationDays: z.coerce.number().int().min(0).max(60).default(22),
   bank: optText,
   iban: optText,
   status: z.enum(keys(EMPLOYEE_STATUS)).default('ACTIVE'),
   operatorId: z.string().optional().nullable().transform((v) => v || null),
-  biometricId: optText,
+  shift: optText,
+  biometrics: z.array(z.object({ device: z.string().trim().min(1, 'Relógio obrigatório'), code: z.string().trim().min(1, 'N.º obrigatório').max(40) })).default([]),
   notes: optText,
 });
 const hhmm = z.string().regex(/^\d{2}:\d{2}$/, 'Hora inválida').optional().nullable().or(z.literal('')).transform((v) => v || null);
@@ -502,7 +504,7 @@ export const attendanceSheetSchema = z.object({
 });
 const isoDay = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Data inválida');
 export const biometricImportSchema = z.object({
-  punches: z.array(z.object({ id: z.string().max(40), name: z.string().max(120), date: isoDay, time: z.string().regex(/^\d{2}:\d{2}$/) })).min(1, 'Ficheiro sem marcações').max(500_000),
+  punches: z.array(z.object({ device: z.string().max(60).default('Principal'), id: z.string().max(40), name: z.string().max(120), date: isoDay, time: z.string().regex(/^\d{2}:\d{2}$/) })).min(1, 'Ficheiro sem marcações').max(500_000),
   from: isoDay,
   to: isoDay,
   dryRun: z.boolean().default(true),
@@ -522,6 +524,19 @@ export const salaryPaymentSchema = z.object({
   paidAt: z.coerce.date(),
   reference: optText,
 });
+export const salaryLoanSchema = z.object({
+  employeeId: z.string().min(1, 'Trabalhador obrigatório'),
+  kind: z.enum(['ADVANCE', 'LOAN']),
+  amount: z.coerce.number().int().positive('Valor obrigatório'),
+  instalment: z.coerce.number().int().positive().optional().nullable(), // empréstimo: desconto por mês
+  startPeriod: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/, 'Mês inválido (AAAA-MM)'),
+  date: z.coerce.date(),
+  method: z.enum(keys(PAYMENT_METHODS)).default('CASH'),
+  notes: optText,
+}).transform((d) => ({ ...d, instalment: d.kind === 'ADVANCE' ? d.amount : Math.min(d.instalment ?? d.amount, d.amount) }));
+const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:MM)');
+export const shiftsSchema = z.array(z.object({ code: z.string().trim().min(1).max(20), name: z.string().trim().min(1, 'Nome do turno obrigatório'), start: hm, end: hm }))
+  .refine((l) => new Set(l.map((s) => s.code)).size === l.length, 'Códigos de turno repetidos');
 export const payslipUpdateSchema = z.object({ bonus: kzInt.optional(), otherDeductions: kzInt.optional(), notes: optText });
 const pct = z.number().min(0).max(100);
 export const payrollRulesSchema = z.object({

@@ -1,5 +1,6 @@
 import { formatDate, formatKz } from '@ivamarg/shared';
 import PDFDocument from 'pdfkit';
+import { drawLogo } from '../../lib/pdf';
 import { prisma } from '../../lib/prisma';
 import type { getProposal } from './service';
 
@@ -24,13 +25,7 @@ export async function proposalPdf(p: P, versionNo: number): Promise<Buffer> {
   const width = doc.page.width - 100;
 
   // Cabeçalho
-  if (logo.startsWith('data:image/')) {
-    try {
-      doc.image(Buffer.from(logo.split(',')[1], 'base64'), left, 45, { fit: [140, 60] });
-    } catch {
-      /* logótipo inválido: ignora */
-    }
-  }
+  drawLogo(doc, logo.startsWith('data:image/') ? Buffer.from(logo.split(',')[1], 'base64') : null, left, 45, [140, 60]);
   doc.font('Helvetica-Bold').fontSize(12).text(company, left, 45, { width, align: 'right' });
   doc.font('Helvetica').fontSize(9).fillColor('#555');
   if (nif) doc.text(`NIF: ${nif}`, { width, align: 'right' });

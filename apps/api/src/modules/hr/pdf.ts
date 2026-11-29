@@ -1,5 +1,6 @@
 import { formatKz } from '@ivamarg/shared';
 import PDFDocument from 'pdfkit';
+import { companyLogo, drawLogo } from '../../lib/pdf';
 import { getSetting } from '../../lib/settings';
 import type { getRun } from './service';
 
@@ -7,7 +8,7 @@ type Run = Awaited<ReturnType<typeof getRun>>;
 
 /** Recibos de vencimento: uma página por trabalhador. */
 export async function payslipsPdf(run: Run, employeeId?: string): Promise<Buffer> {
-  const [company, nif] = await Promise.all([getSetting('company.name', ''), getSetting('company.nif', '')]);
+  const [company, nif, logo] = await Promise.all([getSetting('company.name', ''), getSetting('company.nif', ''), companyLogo()]);
   const slips = run.payslips.filter((p) => !employeeId || p.employeeId === employeeId);
   const doc = new PDFDocument({ size: 'A4', margin: 50, info: { Title: `Recibos ${run.period}` } });
   const chunks: Buffer[] = [];
@@ -19,7 +20,8 @@ export async function payslipsPdf(run: Run, employeeId?: string): Promise<Buffer
   slips.forEach((p, i) => {
     if (i) doc.addPage();
     const e = p.employee;
-    doc.font('Helvetica-Bold').fontSize(12).fillColor('#000').text(company, left, 50);
+    drawLogo(doc, logo, left + width - 120, 40, [120, 45]);
+    doc.font('Helvetica-Bold').fontSize(12).fillColor('#000').text(company, left, 50, { width: width - 130 });
     if (nif) doc.font('Helvetica').fontSize(9).fillColor('#555').text(`NIF: ${nif}`);
     doc.moveDown(1.5).font('Helvetica-Bold').fontSize(16).fillColor('#000').text(`Recibo de vencimento - ${run.period}`);
     doc.moveDown(0.5).font('Helvetica').fontSize(10);
@@ -31,6 +33,8 @@ export async function payslipsPdf(run: Run, employeeId?: string): Promise<Buffer
       ['Subsídio de alimentação', p.mealAllowance, 'earn'],
       ['Subsídio de transporte', p.transportAllowance, 'earn'],
       ['Outros subsídios', p.otherAllowances, 'earn'],
+      ['Subsídio de chefia', p.headAllowance, 'earn'],
+      ['13.º mês', p.thirteenth, 'earn'],
       [`Horas extra (${p.overtimeHours} h)`, p.overtimePay, 'earn'],
       ['Produção à peça', p.piecePay, 'earn'],
       ['Prémios', p.bonus, 'earn'],
@@ -39,6 +43,7 @@ export async function payslipsPdf(run: Run, employeeId?: string): Promise<Buffer
       ['Segurança social (INSS)', -p.inssEmployee, 'ded'],
       ['IRT', -p.irt, 'ded'],
       ['Outros descontos', -p.otherDeductions, 'ded'],
+      ['Vales / empréstimos', -p.loanDeduction, 'ded'],
       ['Líquido a receber', p.net, 'total'],
     ];
     let y = doc.y + 20;

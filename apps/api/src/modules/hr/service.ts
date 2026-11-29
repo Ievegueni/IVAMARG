@@ -1,4 +1,4 @@
-import { attendanceFromPunches, businessDays, computePay, DEFAULT_SCHEDULE, salaryInstalment, type salaryPaymentSchema, type ListQuery, type PayrollRules, type WorkSchedule, attendanceSheetSchema, biometricImportSchema, employeeSchema, leaveSchema } from '@ivamarg/shared';
+import { ATTENDANCE_STATUS, attendanceFromPunches, formatDate, businessDays, computePay, DEFAULT_SCHEDULE, loanDeductions, salaryInstalment, thirteenthOf, type salaryLoanSchema, type salaryPaymentSchema, type Shift, type ListQuery, type PayrollRules, type WorkSchedule, attendanceSheetSchema, biometricImportSchema, employeeSchema, leaveSchema } from '@ivamarg/shared';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { audit, type Ctx } from '../../lib/audit';
@@ -8,6 +8,7 @@ import { prisma } from '../../lib/prisma';
 import { nextNumber } from '../../lib/sequence';
 import { getSetting } from '../../lib/settings';
 import { putFile, signedUrl } from '../../lib/storage';
+import type { ReportData } from '../reports/data';
 
 const day = (iso: string) => new Date(`${iso}T00:00:00Z`);
 const iso = (d: Date) => d.toISOString().slice(0, 10);
@@ -30,27 +31,31 @@ export async function listEmployees(q: ListQuery & { status?: string; department
     ...(q.search && { OR: ['name', 'number', 'bi', 'nif', 'position'].map((f) => ({ [f]: { contains: q.search, mode: 'insensitive' as const } })) }),
   };
   const [items, total] = await Promise.all([
-    prisma.employee.findMany({ where, include: { operator: { select: { id: true, code: true, name: true } } }, ...pageArgs(q, ['name', 'number', 'hireDate', 'baseSalary'], { name: 'asc' }) }),
+    prisma.employee.findMany({ where, include: { operator: { select: { id: true, code: true, name: true } }, biometrics: { select: { device: true, code: true } } }, ...pageArgs(q, ['name', 'number', 'hireDate', 'baseSalary'], { name: 'asc' }) }),
     prisma.employee.count({ where }),
   ]);
   return pageResult(items, total, q);
 }
 
 export async function getEmployee(id: string) {
-  const e = await prisma.employee.findFirst({ where: { id, deletedAt: null }, include: { operator: { select: { id: true, code: true, name: true } } } });
+  const e = await prisma.employee.findFirst({ where: { id, deletedAt: null }, include: { operator: { select: { id: true, code: true, name: true } }, biometrics: { select: { device: true, code: true } } } });
   if (!e) throw notFound('Trabalhador');
   const year = new Date().getUTCFullYear();
-  const [leaves, payslips] = await Promise.all([
+  const [leaves, payslips, loans] = await Promise.all([
     prisma.leave.findMany({ where: { employeeId: id }, orderBy: { startDate: 'desc' }, take: 20 }),
     prisma.payslip.findMany({ where: { employeeId: id }, include: { run: { select: { id: true, period: true, status: true } } }, orderBy: { run: { period: 'desc' } }, take: 12 }),
+    listLoans(id),
   ]);
-  return { ...e, leaves, payslips, vacation: await vacationBalance(id, year, e.vacationDays) };
+  return { ...e, leaves, payslips, loans, vacation: await vacationBalance(id, year, e.vacationDays) };
 }
 
-async function checkBiometric(biometricId: string | null | undefined, employeeId?: string) {
-  if (!biometricId) return;
-  const taken = await prisma.employee.findFirst({ where: { biometricId, ...(employeeId && { id: { not: employeeId } }) } });
-  if (taken) throw new AppError(409, 'BIOMETRIC_TAKEN', `O n.º biométrico ${biometricId} já está atribuído a ${taken.name}`);
+/** Um n.º por relógio: não pode estar atribuído a outro trabalhador nem repetido na ficha. */
+async function checkBiometric(list: EmployeeData['biometrics'] | undefined, employeeId?: string) {
+  if (!list?.length) return;
+  const keys = list.map((b) => `${b.device}|${b.code}`);
+  if (new Set(keys).size !== keys.length) throw new AppError(422, 'BIOMETRIC_DUPLICATE', 'O mesmo n.º está repetido no mesmo relógio');
+  const taken = await prisma.employeeBiometric.findFirst({ where: { OR: list.map((b) => ({ device: b.device, code: b.code })), ...(employeeId && { employeeId: { not: employeeId } }) }, include: { employee: { select: { name: true } } } });
+  if (taken) throw new AppError(409, 'BIOMETRIC_TAKEN', `O n.º ${taken.code} do relógio ${taken.device} já está atribuído a ${taken.employee.name}`);
 }
 
 async function checkOperator(operatorId: string | null, employeeId?: string) {
@@ -61,20 +66,22 @@ async function checkOperator(operatorId: string | null, employeeId?: string) {
 
 export async function createEmployee(ctx: Ctx, d: EmployeeData) {
   await checkOperator(d.operatorId);
-  await checkBiometric(d.biometricId);
+  await checkBiometric(d.biometrics);
+  const { biometrics, ...data } = d;
   return prisma.$transaction(async (tx) => {
-    const e = await tx.employee.create({ data: { ...d, number: await nextNumber(tx, 'FUN'), createdById: ctx.userId } });
+    const e = await tx.employee.create({ data: { ...data, number: await nextNumber(tx, 'FUN'), createdById: ctx.userId, biometrics: { create: biometrics } }, include: { biometrics: true } });
     await audit(ctx, { entity: 'Employee', entityId: e.id, action: 'create', after: e }, tx);
     return e;
   });
 }
 
 export async function updateEmployee(ctx: Ctx, id: string, d: Partial<EmployeeData>) {
-  const before = await prisma.employee.findFirst({ where: { id, deletedAt: null } });
+  const before = await prisma.employee.findFirst({ where: { id, deletedAt: null }, include: { biometrics: true } });
   if (!before) throw notFound('Trabalhador');
   if (d.operatorId !== undefined) await checkOperator(d.operatorId, id);
-  await checkBiometric(d.biometricId, id);
-  const e = await prisma.employee.update({ where: { id }, data: d });
+  await checkBiometric(d.biometrics, id);
+  const { biometrics, ...data } = d;
+  const e = await prisma.employee.update({ where: { id }, data: { ...data, ...(biometrics && { biometrics: { deleteMany: {}, create: biometrics } }) }, include: { biometrics: true } });
   await audit(ctx, { entity: 'Employee', entityId: id, action: 'update', before, after: e });
   return e;
 }
@@ -83,7 +90,7 @@ export async function deleteEmployee(ctx: Ctx, id: string) {
   const before = await prisma.employee.findFirst({ where: { id, deletedAt: null } });
   if (!before) throw notFound('Trabalhador');
   // Liberta o operador para poder ser ligado a outro trabalhador; o histórico fica.
-  await prisma.employee.update({ where: { id }, data: { deletedAt: new Date(), operatorId: null, biometricId: null, status: 'TERMINATED' } });
+  await prisma.employee.update({ where: { id }, data: { deletedAt: new Date(), operatorId: null, status: 'TERMINATED', biometrics: { deleteMany: {} } } });
   await audit(ctx, { entity: 'Employee', entityId: id, action: 'delete', before });
 }
 
@@ -118,13 +125,19 @@ export async function saveAttendance(ctx: Ctx, d: z.output<typeof attendanceShee
  * com n.º biométrico; justificações, férias, doença e feriados (manuais ou de pedidos) ficam intactos.
  */
 export async function importBiometric(ctx: Ctx, d: z.output<typeof biometricImportSchema>) {
-  const [employees, schedule, hol] = await Promise.all([
-    prisma.employee.findMany({ where: { deletedAt: null, status: { not: 'TERMINATED' }, biometricId: { not: null } }, select: { id: true, name: true, number: true, biometricId: true, hireDate: true } }),
+  const devices = [...new Set(d.punches.map((p) => p.device))];
+  const [employees, schedule, shifts, hol] = await Promise.all([
+    prisma.employee.findMany({ where: { deletedAt: null, status: { not: 'TERMINATED' }, biometrics: { some: { device: { in: devices } } } }, select: { id: true, name: true, number: true, hireDate: true, shift: true, biometrics: { where: { device: { in: devices } }, select: { device: true, code: true } } } }),
     getSetting<WorkSchedule>('hr.schedule', DEFAULT_SCHEDULE),
+    getSetting<Shift[]>('hr.shifts', []),
     holidays(),
   ]);
   const range = { from: d.from, to: d.to };
-  const { rows, unmatched } = attendanceFromPunches(d.punches, employees.map((e) => ({ id: e.id, biometricId: e.biometricId!, hireDate: iso(e.hireDate) })), range, schedule, hol);
+  // Cada relógio tem a sua numeração: traduz (relógio, n.º) → trabalhador antes de calcular (marcações de vários relógios juntam-se).
+  const owner = new Map(employees.flatMap((e) => e.biometrics.map((b) => [`${b.device}|${b.code}`, e.id] as const)));
+  const punches = d.punches.map((p) => ({ ...p, id: owner.get(`${p.device}|${p.id}`) ?? (devices.length > 1 ? `${p.device}: ${p.id}` : p.id) }));
+  const shiftOf = new Map(shifts.map((s) => [s.code, { ...schedule, start: s.start, end: s.end }]));
+  const { rows, unmatched } = attendanceFromPunches(punches, employees.map((e) => ({ id: e.id, biometricId: e.id, hireDate: iso(e.hireDate), schedule: e.shift ? shiftOf.get(e.shift) : undefined })), range, schedule, hol);
   const protectedDays = new Set(
     (await prisma.attendance.findMany({ where: { employeeId: { in: employees.map((e) => e.id) }, date: { gte: day(d.from), lte: day(d.to) }, OR: [{ leaveId: { not: null } }, { status: { notIn: ['PRESENT', 'LATE', 'ABSENT'] } }] }, select: { employeeId: true, date: true } }))
       .map((a) => `${a.employeeId}|${iso(a.date)}`),
@@ -133,7 +146,7 @@ export async function importBiometric(ctx: Ctx, d: z.output<typeof biometricImpo
   const summary = employees
     .map((e) => {
       const mine = toSave.filter((r) => r.employeeId === e.id);
-      return { employee: { id: e.id, number: e.number, name: e.name, biometricId: e.biometricId }, present: mine.filter((r) => r.status === 'PRESENT').length, late: mine.filter((r) => r.status === 'LATE').length, absent: mine.filter((r) => r.status === 'ABSENT').length, incomplete: mine.filter((r) => r.incomplete).length, overtimeHours: mine.reduce((s, r) => s + r.overtimeHours, 0) };
+      return { employee: { id: e.id, number: e.number, name: e.name, biometricId: e.biometrics.map((b) => (devices.length > 1 ? `${b.device}: ${b.code}` : b.code)).join(', ') }, present: mine.filter((r) => r.status === 'PRESENT').length, late: mine.filter((r) => r.status === 'LATE').length, absent: mine.filter((r) => r.status === 'ABSENT').length, incomplete: mine.filter((r) => r.incomplete).length, overtimeHours: mine.reduce((s, r) => s + r.overtimeHours, 0) };
     })
     .sort((a, b) => a.employee.name.localeCompare(b.employee.name));
   const result = { from: d.from, to: d.to, punches: d.punches.length, records: toSave.length, kept: rows.length - toSave.length, employees: summary, unmatched };
@@ -144,6 +157,37 @@ export async function importBiometric(ctx: Ctx, d: z.output<typeof biometricImpo
   ]);
   await audit(ctx, { entity: 'Attendance', action: 'import_biometric', after: { from: d.from, to: d.to, punches: d.punches.length, records: toSave.length, unmatched: unmatched.map((u) => u.id) } });
   return result;
+}
+
+/** Folha completa de um recibo (para o PDF do link enviado ao trabalhador). */
+export async function payslipRun(payslipId: string) {
+  const p = await prisma.payslip.findUnique({ where: { id: payslipId }, select: { runId: true, employeeId: true } });
+  return p && { payslipId, employeeId: p.employeeId, run: await getRun(p.runId) };
+}
+
+/** Assiduidade de um trabalhador num período, no formato dos relatórios (PDF/Excel). */
+export async function employeeAttendanceReport(id: string, from: string, to: string) {
+  const e = await prisma.employee.findFirst({ where: { id, deletedAt: null } });
+  if (!e) throw notFound('Trabalhador');
+  const [rows, company] = await Promise.all([
+    prisma.attendance.findMany({ where: { employeeId: id, date: { gte: day(from), lte: day(to) } }, orderBy: { date: 'asc' } }),
+    getSetting('company.name', ''),
+  ]);
+  const counts = Object.entries(ATTENDANCE_STATUS).map(([k, label]) => ({ estado: label, dias: rows.filter((r) => r.status === k).length })).filter((c) => c.dias);
+  const report: ReportData = {
+    title: `Assiduidade - ${e.name}`,
+    subtitle: `${e.number} · ${[e.position, e.department].filter(Boolean).join(' / ')} · ${formatDate(from)} a ${formatDate(to)}`,
+    sections: [
+      { title: 'Resumo', columns: [{ key: 'estado', label: 'Estado', type: 'text' as const }, { key: 'dias', label: 'Dias', type: 'num' as const }], rows: counts, totals: { dias: rows.length } },
+      {
+        title: 'Registos diários',
+        columns: [{ key: 'date', label: 'Data', type: 'date' as const }, { key: 'status', label: 'Estado', type: 'text' as const }, { key: 'checkIn', label: 'Entrada', type: 'text' as const }, { key: 'checkOut', label: 'Saída', type: 'text' as const }, { key: 'overtimeHours', label: 'Horas extra', type: 'num' as const }, { key: 'notes', label: 'Notas', type: 'text' as const }],
+        rows: rows.map((r) => ({ date: iso(r.date), status: ATTENDANCE_STATUS[r.status as keyof typeof ATTENDANCE_STATUS] ?? r.status, checkIn: r.checkIn, checkOut: r.checkOut, overtimeHours: r.overtimeHours, notes: r.notes })),
+        totals: { overtimeHours: rows.reduce((s, r) => s + r.overtimeHours, 0) },
+      },
+    ],
+  };
+  return { number: e.number, company, report };
 }
 
 /** Resumo do mês por trabalhador: contagem por estado e horas extra. */
@@ -276,6 +320,8 @@ export async function generateRun(ctx: Ctx, period: string) {
     prisma.stageLog.findMany({ where: { finishedAt: { gte: from, lt: to }, operatorId: { not: null } }, select: { operatorId: true, labourCost: true } }),
   ]);
   const kept = new Map(existing?.payslips.map((p) => [p.employeeId, p]));
+  const percent13 = existing?.thirteenthPercent ?? 0;
+  const loans = await openLoans(period, existing?.id);
   return prisma.$transaction(async (tx) => {
     const run = existing
       ? await tx.payrollRun.update({ where: { id: existing.id }, data: { rules: r } })
@@ -289,17 +335,21 @@ export async function generateRun(ctx: Ctx, period: string) {
         mealAllowance: e.mealAllowance,
         transportAllowance: e.transportAllowance,
         otherAllowances: e.otherAllowances,
+        headAllowance: e.headAllowance,
+        thirteenth: thirteenthOf(e.baseSalary, percent13),
         overtimeHours: mine.reduce((s, a) => s + a.overtimeHours, 0),
         unjustifiedAbsences: mine.filter((a) => a.status === 'ABSENT').length,
         piecePay: e.operatorId ? logs.filter((l) => l.operatorId === e.operatorId).reduce((s, l) => s + l.labourCost, 0) : 0,
         bonus: prev?.bonus ?? 0,
         otherDeductions: prev?.otherDeductions ?? 0,
       };
-      const p = computePay(input, r);
+      const deductions = loanDeductions(loans.filter((l) => l.employeeId === e.id), computePay(input, r).net);
+      const loanDeduction = deductions.reduce((s, x) => s + x.amount, 0);
+      const p = computePay({ ...input, loanDeduction }, r);
       const { unjustifiedAbsences, ...fields } = input;
       await tx.payslip.create({
         data: {
-          runId: run.id, employeeId: e.id, notes: prev?.notes, ...fields, absences: unjustifiedAbsences,
+          runId: run.id, employeeId: e.id, notes: prev?.notes, ...fields, loanDeduction, loanDeductions: { create: deductions }, absences: unjustifiedAbsences,
           overtimePay: p.overtimePay, absenceDeduction: p.absenceDeduction, gross: p.gross, inssEmployee: p.inssEmployee, inssEmployer: p.inssEmployer, irt: p.irt, net: p.net,
         },
       });
@@ -307,6 +357,63 @@ export async function generateRun(ctx: Ctx, period: string) {
     await audit(ctx, { entity: 'PayrollRun', entityId: run.id, action: existing ? 'recalculate' : 'create', after: { period, employees: employees.length } }, tx);
     return run;
   }).then((run) => getRun(run.id));
+}
+
+/** % do 13.º mês na folha (rascunho): recalcula todos os recibos. */
+export async function setThirteenth(ctx: Ctx, runId: string, percent: number) {
+  const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
+  if (!run) throw notFound('Folha de salários');
+  if (run.status !== 'DRAFT') throw new AppError(409, 'INVALID_STATE', 'A folha já foi aprovada');
+  await prisma.payrollRun.update({ where: { id: runId }, data: { thirteenthPercent: percent } });
+  await audit(ctx, { entity: 'PayrollRun', entityId: runId, action: 'thirteenth', before: { percent: run.thirteenthPercent }, after: { percent } });
+  return generateRun(ctx, run.period);
+}
+
+// ── Vales e empréstimos ──
+
+/** Vales/empréstimos activos com saldo, a descontar na folha do período (ignora descontos da própria folha, que vai ser recalculada). */
+async function openLoans(period: string, runId?: string) {
+  const loans = await prisma.salaryLoan.findMany({
+    where: { cancelledAt: null, startPeriod: { lte: period } },
+    include: { deductions: { where: runId ? { payslip: { runId: { not: runId } } } : {}, select: { amount: true } } },
+    orderBy: { createdAt: 'asc' },
+  });
+  return loans.map((l) => ({ id: l.id, employeeId: l.employeeId, instalment: l.instalment, balance: l.amount - l.deductions.reduce((s, x) => s + x.amount, 0) })).filter((l) => l.balance > 0);
+}
+
+export async function listLoans(employeeId: string) {
+  const loans = await prisma.salaryLoan.findMany({ where: { employeeId }, include: { deductions: { include: { payslip: { select: { run: { select: { period: true } } } } } } }, orderBy: { date: 'desc' } });
+  return loans.map(({ deductions, ...l }) => {
+    const repaid = deductions.reduce((s, x) => s + x.amount, 0);
+    return { ...l, repaid, balance: l.amount - repaid, deductions: deductions.map((x) => ({ period: x.payslip.run.period, amount: x.amount })) };
+  });
+}
+
+/** Regista o vale/empréstimo e lança a saída de dinheiro como despesa "Adiantamentos a trabalhadores". */
+export async function createLoan(ctx: Ctx, d: z.output<typeof salaryLoanSchema>) {
+  const e = await prisma.employee.findFirst({ where: { id: d.employeeId, deletedAt: null } });
+  if (!e) throw notFound('Trabalhador');
+  const { method, ...data } = d;
+  return prisma.$transaction(async (tx) => {
+    const loan = await tx.salaryLoan.create({ data: { ...data, createdById: ctx.userId } });
+    const cat = await tx.entryCategory.upsert({ where: { name_type: { name: 'Adiantamentos a trabalhadores', type: 'EXPENSE' } }, create: { name: 'Adiantamentos a trabalhadores', type: 'EXPENSE' }, update: {} });
+    await tx.financialEntry.create({ data: { type: 'EXPENSE', categoryId: cat.id, amount: d.amount, date: d.date, description: `${d.kind === 'LOAN' ? 'Empréstimo' : 'Vale'} - ${e.name} (${method})`, salaryLoanId: loan.id, createdById: ctx.userId } });
+    await audit(ctx, { entity: 'SalaryLoan', entityId: loan.id, action: 'create', after: loan }, tx);
+    return loan;
+  });
+}
+
+/** Anular (erro de registo): só sem descontos já feitos; remove a despesa. */
+export async function cancelLoan(ctx: Ctx, id: string) {
+  const loan = await prisma.salaryLoan.findUnique({ where: { id }, include: { _count: { select: { deductions: true } } } });
+  if (!loan || loan.cancelledAt) throw notFound('Vale');
+  if (loan._count.deductions) throw new AppError(409, 'LOAN_IN_USE', 'Já foi descontado numa folha; recalcule ou reabra a folha primeiro');
+  await prisma.$transaction([
+    prisma.salaryLoan.update({ where: { id }, data: { cancelledAt: new Date() } }),
+    prisma.financialEntry.updateMany({ where: { salaryLoanId: id }, data: { deletedAt: new Date() } }),
+  ]);
+  await audit(ctx, { entity: 'SalaryLoan', entityId: id, action: 'cancel', before: loan });
+  return { ok: true };
 }
 
 export async function updatePayslip(ctx: Ctx, id: string, d: { bonus?: number; otherDeductions?: number; notes?: string | null }) {

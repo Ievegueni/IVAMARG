@@ -1,7 +1,9 @@
+import { createHmac, timingSafeEqual } from 'node:crypto';
 import { formatDate, formatKz, normalizePhone, renderTemplate } from '@ivamarg/shared';
 import { sendEmail } from '../../jobs/outbound';
 import { queue } from '../../jobs/queues';
 import { notify, usersWithPermission } from '../../lib/notify';
+import { env } from '../../lib/env';
 import { prisma } from '../../lib/prisma';
 import { getSetting, isEnabled } from '../../lib/settings';
 
@@ -21,6 +23,37 @@ export async function messageEmployee(e: { name: string; phone: string | null; e
     return 'EMAIL';
   }
   return null;
+}
+
+const linkSig = (id: string, exp: number) => createHmac('sha256', env.JWT_SECRET).update(`payslip:${id}:${exp}`).digest('base64url').slice(0, 22);
+/** Token curto (cabe numa SMS) para o trabalhador abrir o seu recibo sem login. */
+export const payslipToken = (id: string, ttlDays = 7) => {
+  const exp = Math.floor(Date.now() / 1000) + ttlDays * 86400;
+  return `${id}.${exp}.${linkSig(id, exp)}`;
+};
+/** Valida o token; devolve o id do recibo ou null (expirado/adulterado). */
+export function payslipFromToken(token: string) {
+  const [id, e, sig] = token.split('.');
+  const exp = Number(e);
+  if (!id || !sig || !(exp > Date.now() / 1000)) return null;
+  const a = Buffer.from(linkSig(id, exp)), b = Buffer.from(sig);
+  return a.length === b.length && timingSafeEqual(a, b) ? id : null;
+}
+
+/** Envia a cada trabalhador o link do seu recibo (SMS se activo, senão email). */
+export async function sendPayslips(runId: string, payslipIds: string[]) {
+  const slips = await prisma.payslip.findMany({ where: { runId, id: { in: payslipIds } }, include: { run: { select: { period: true } }, employee: { select: { name: true, phone: true, email: true } } } });
+  const [template, company] = await Promise.all([getSetting('hr.payslipMessage', ''), getSetting('company.name', 'Ivamarg')]);
+  if (!template) return { sent: 0, failed: slips.map((s) => s.employee.name) };
+  let sent = 0;
+  const failed: string[] = [];
+  for (const s of slips) {
+    const link = `${env.APP_URL}/api/hr/recibo/${payslipToken(s.id)}`;
+    const vars = { nome: s.employee.name, primeiro_nome: s.employee.name.split(' ')[0], mes: s.run.period, valor: formatKz(s.net), link, empresa: company };
+    if (await messageEmployee(s.employee, renderTemplate(template, vars), `Recibo de salário ${s.run.period}`)) sent++;
+    else failed.push(s.employee.name);
+  }
+  return { sent, failed };
 }
 
 /** Job diário: felicita os trabalhadores que fazem anos hoje (29/02 → 28/02 em anos comuns) e avisa os RH. */

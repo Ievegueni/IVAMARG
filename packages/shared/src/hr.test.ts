@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { attendanceFromPunches, businessDays, computePay, DEFAULT_SCHEDULE, irtOf, parseBiometric, salaryInstalment, type IrtBracket, type PayrollRules } from './hr';
+import { attendanceFromPunches, businessDays, computePay, DEFAULT_SCHEDULE, irtOf, loanDeductions, parseBiometric, salaryInstalment, thirteenthOf, type IrtBracket, type PayrollRules } from './hr';
 
 // Tabela do IRT da AGT (Grupo A) — igual ao default do seed (`hr.payroll`).
 const IRT: IrtBracket[] = [
@@ -108,5 +108,38 @@ describe('pagamento parcelado de salários', () => {
     expect(salaryInstalment(100_000, 80_000, 50)).toBe(20_000);
     expect(salaryInstalment(100_000, 0, 100, 30_000)).toBe(30_000);
     expect(salaryInstalment(100_000, 100_000)).toBe(0);
+  });
+});
+
+describe('chefia, 13.º mês e vales', () => {
+  it('chefia e 13.º entram no bruto (com INSS/IRT); vales descontam só no líquido', () => {
+    const plain = computePay({ ...base, baseSalary: 200_000 }, R);
+    const p = computePay({ ...base, baseSalary: 200_000, headAllowance: 50_000, thirteenth: thirteenthOf(200_000, 50), loanDeduction: 20_000 }, R);
+    expect(thirteenthOf(200_000, 50)).toBe(100_000);
+    expect(p.gross).toBe(350_000);
+    expect(p.inssEmployee).toBe(10_500);
+    expect(p.irt).toBe(irtOf(350_000 - 10_500, IRT));
+    expect(p.net).toBe(350_000 - 10_500 - p.irt - 20_000);
+    expect(plain.net).toBe(computePay({ ...base, baseSalary: 200_000, loanDeduction: 0 }, R).net);
+  });
+  it('prestação por vale, sem passar do saldo nem do líquido disponível', () => {
+    const loans = [{ id: 'a', instalment: 30_000, balance: 10_000 }, { id: 'b', instalment: 50_000, balance: 200_000 }, { id: 'c', instalment: 50_000, balance: 50_000 }];
+    expect(loanDeductions(loans, 1_000_000)).toEqual([{ loanId: 'a', amount: 10_000 }, { loanId: 'b', amount: 50_000 }, { loanId: 'c', amount: 50_000 }]);
+    expect(loanDeductions(loans, 40_000)).toEqual([{ loanId: 'a', amount: 10_000 }, { loanId: 'b', amount: 30_000 }]);
+    expect(loanDeductions(loans, -5)).toEqual([]);
+  });
+});
+
+describe('turnos', () => {
+  it('atraso e horas extra pelo turno do trabalhador', () => {
+    const night = { ...DEFAULT_SCHEDULE, start: '14:00', end: '22:00' };
+    const emps = [{ id: 'd', biometricId: '1', hireDate: '2020-01-01' }, { id: 't', biometricId: '2', hireDate: '2020-01-01', schedule: night }];
+    const punches = [
+      { id: '1', name: '', date: '2026-11-23', time: '14:05' }, { id: '1', name: '', date: '2026-11-23', time: '22:00' },
+      { id: '2', name: '', date: '2026-11-23', time: '14:05' }, { id: '2', name: '', date: '2026-11-23', time: '23:00' },
+    ];
+    const { rows } = attendanceFromPunches(punches, emps, { from: '2026-11-23', to: '2026-11-23' }, DEFAULT_SCHEDULE);
+    expect(rows.find((r) => r.employeeId === 'd')).toMatchObject({ status: 'LATE', overtimeHours: 5 });
+    expect(rows.find((r) => r.employeeId === 't')).toMatchObject({ status: 'PRESENT', overtimeHours: 1 });
   });
 });

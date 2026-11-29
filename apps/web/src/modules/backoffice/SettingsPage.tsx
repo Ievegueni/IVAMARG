@@ -90,6 +90,7 @@ function SettingRow({ s, editable, onSave }: { s: Setting; editable: boolean; on
     );
   }
 
+  if (s.key === 'hr.shifts') return <ShiftsSetting s={s} editable={editable} onSave={onSave} />;
   if (s.value && typeof s.value === 'object' && !isList) return <JsonSetting s={s} editable={editable} onSave={onSave} />;
 
   const parse = () => (isNumber ? Number(value) : isList ? value.split(',').map((x) => x.trim()).filter(Boolean) : value);
@@ -125,6 +126,39 @@ function JsonSetting({ s, editable, onSave }: { s: Setting; editable: boolean; o
       <Textarea rows={10} disabled={!editable} value={value} onChange={(e) => setValue(e.target.value)} className="font-mono text-xs sm:text-xs" />
       {error && <div className="text-xs text-red-600">{error}</div>}
       {editable && <Button variant="secondary" className="mt-2" disabled={value === initial} onClick={save}>Guardar</Button>}
+    </div>
+  );
+}
+
+type Shift = { code: string; name: string; start: string; end: string };
+
+/** Turnos: lista editável (nome, entrada, saída). O código é gerado e mantido para não desligar os trabalhadores. */
+function ShiftsSetting({ s, editable, onSave }: { s: Setting; editable: boolean; onSave: (v: unknown) => void }) {
+  const initial = (s.value as Shift[]) ?? [];
+  const [rows, setRows] = useState(initial);
+  const set = (i: number, patch: Partial<Shift>) => setRows(rows.map((r, j) => (j === i ? { ...r, ...patch } : r)));
+  const nextCode = () => `T${Math.max(0, ...rows.map((r) => Number(r.code.replace(/\D/g, '')) || 0)) + 1}`;
+  return (
+    <div>
+      <div className="text-sm font-medium">{s.label}</div>
+      {s.description && <div className="mb-2 text-xs text-slate-500">{s.description}</div>}
+      <div className="space-y-2">
+        {rows.map((r, i) => (
+          <div key={r.code} className="flex flex-wrap items-center gap-2">
+            <Input className="max-w-48" placeholder="Nome (ex.: Manhã)" disabled={!editable} value={r.name} onChange={(e) => set(i, { name: e.target.value })} />
+            <Input type="time" className="w-32" disabled={!editable} value={r.start} onChange={(e) => set(i, { start: e.target.value })} aria-label="Entrada" />
+            <span className="text-slate-400">-</span>
+            <Input type="time" className="w-32" disabled={!editable} value={r.end} onChange={(e) => set(i, { end: e.target.value })} aria-label="Saída" />
+            {editable && <button className="cursor-pointer text-xs text-red-600 hover:underline" onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remover</button>}
+          </div>
+        ))}
+      </div>
+      {editable && (
+        <div className="mt-2 flex gap-2">
+          <Button variant="secondary" onClick={() => setRows([...rows, { code: nextCode(), name: '', start: '08:00', end: '17:00' }])}>+ Turno</Button>
+          <Button variant="secondary" disabled={JSON.stringify(rows) === JSON.stringify(initial)} onClick={() => onSave(rows)}>Guardar</Button>
+        </div>
+      )}
     </div>
   );
 }
