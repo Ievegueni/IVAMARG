@@ -116,7 +116,8 @@ describe('produção ponta a ponta', () => {
     const client = (await admin.call('POST', '/clients', { name: `Escola ${run}` })).body;
     const order = await admin.call('POST', '/orders', {
       clientId: client.id,
-      lines: [{ description: 'Polo', productModelId: modelId, sizeGrid: { M: 15, XL: 4 }, color: 'Azul-marinho', details: 'Bordado no peito', unitPrice: 6000 }],
+      lines: [{ description: 'Polo', productModelId: modelId, sizeGrid: { M: 15, XL: 4 }, color: 'Azul-marinho', details: 'Bordado no peito', unitPrice: 6000,
+        colors: { garment: 'SHIRT', parts: { body: '#1e3a8a', sleeves: '#1e3a8a', collar: '#ffffff', cuffs: '#ffffff', pockets: '#dc2626' } } }],
     });
     orderId = order.body.id;
   });
@@ -126,7 +127,7 @@ describe('produção ponta a ponta', () => {
     expect(created.status).toBe(200);
     poId = created.body[0].id;
     const po = (await prod.call('GET', `/production/orders/${poId}`)).body;
-    expect(po.items[0].orderLine).toMatchObject({ color: 'Azul-marinho', details: 'Bordado no peito' });
+    expect(po.items[0].orderLine).toMatchObject({ color: 'Azul-marinho', details: 'Bordado no peito', colors: { garment: 'SHIRT', parts: { pockets: '#dc2626' } } });
     const t = po.shortages.find((s: { itemId: string }) => s.itemId === tecido.id);
     expect(t.required).toBe(15 * 1.2 + 4 * 1.5); // 24
     expect(t.shortage).toBe(0);
@@ -264,5 +265,6 @@ describe('produção ponta a ponta', () => {
     const r = await prod.call('GET', `/production/orders/${poId}/pdf`);
     expect(r.raw.statusCode).toBe(200);
     expect(r.raw.rawPayload.subarray(0, 4).toString()).toBe('%PDF');
+    if (process.env.SAVE_PDF) (await import('node:fs')).writeFileSync(process.env.SAVE_PDF, r.raw.rawPayload);
   });
 });

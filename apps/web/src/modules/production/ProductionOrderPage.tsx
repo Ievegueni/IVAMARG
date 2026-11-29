@@ -1,6 +1,7 @@
-import { formatDate, formatDateTime, formatKz, PO_STATUS, STAGE_TYPE } from '@ivamarg/shared';
+import { formatDate, formatDateTime, formatKz, PO_STATUS, STAGE_TYPE, type GarmentColors } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { GarmentFigure } from '../../components/GarmentFigure';
 import { useAuth } from '../../app/auth';
 import { SupplierSelect, type Opt } from '../../components/SearchSelect';
 import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHeader, Select, Table, Td } from '../../components/ui';
@@ -20,7 +21,7 @@ type Lot = { id: string; number: string; size: string | null; quantity: number; 
 type PO = {
   id: string; number: string; status: keyof typeof PO_STATUS; quantity: number; releasedAt: string | null; completedAt: string | null;
   order: { id: string; number: string; deadline: string | null; total: number; client: { id: string; name: string } };
-  items: { id: string; quantity: number; sizeGrid: Record<string, number>; productModel: { reference: string; name: string }; orderLine: { color: string | null; details: string | null } }[];
+  items: { id: string; quantity: number; sizeGrid: Record<string, number>; productModel: { reference: string; name: string }; orderLine: { color: string | null; colors: GarmentColors | null; details: string | null } }[];
   stages: StageInfo[];
   lots: Lot[];
   shortages: { itemId: string; code: string; name: string; unit: string; required: number; available: number; shortage: number }[];
@@ -82,9 +83,12 @@ export function ProductionOrderPage() {
         <div><div className="text-xs text-slate-500">Prazo</div>{po.order.deadline ? formatDate(po.order.deadline) : '-'}</div>
         <div><div className="text-xs text-slate-500">Peças</div>{po.quantity}{po.lots.length > 0 && ` · ${po.lots.length} lotes`}</div>
         {po.items.map((i) => (
-          <div key={i.id} className="sm:col-span-2 lg:col-span-5 text-slate-600">
-            <b>{i.productModel.reference}</b> {i.productModel.name}{i.orderLine.color && ` · ${i.orderLine.color}`}: {Object.entries(i.sizeGrid).map(([s, q]) => `${s}×${q}`).join(', ')}
-            {i.orderLine.details && <div className="text-xs text-slate-500">{i.orderLine.details}</div>}
+          <div key={i.id} className="flex items-start gap-3 sm:col-span-2 lg:col-span-5 text-slate-600">
+            {i.orderLine.colors && <GarmentFigure colors={i.orderLine.colors} width={60} />}
+            <div>
+              <b>{i.productModel.reference}</b> {i.productModel.name}{i.orderLine.color && ` · ${i.orderLine.color}`}: {Object.entries(i.sizeGrid).map(([s, q]) => `${s}×${q}`).join(', ')}
+              {i.orderLine.details && <div className="text-xs text-slate-500">{i.orderLine.details}</div>}
+            </div>
           </div>
         ))}
       </Card>

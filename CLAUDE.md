@@ -108,6 +108,7 @@ Cada módulo da API: `routes.ts`, `service.ts`, `schemas.ts`, `*.test.ts`. Rotas
 - Limite de utilizadores activos (default 6) em `Setting`.
 - Auditoria: quem, quando, entidade, acção, antes/depois (JSON).
 - Implementação: permissões guardadas em `Role.permissions` (`"módulo.acção"`, ver `packages/shared/src/permissions.ts`) em vez de tabelas `Permission`/`RolePermission`. Refresh token opaco (hash em `Session`, rodado a cada refresh). Bloqueio: 5 falhas → 15 min. Rate limit login: 10/min.
+- Logout automático após `auth.idleMinutes` sem actividade (default 30; aviso 1 min antes; actividade em qualquer separador conta).
 - Âmbito "carteira": acção `viewAll` ("Ver todos") por módulo. Sem ela, o utilizador só vê registos de que é responsável (`ownerId`); encomendas/contratos seguem o responsável do cliente. Helper: `apps/api/src/lib/scope.ts`.
 
 ### 5.2 Backoffice (configurações)
@@ -204,7 +205,11 @@ Configurável sem código:
 - PIN do operador guardado como HMAC (único). Token de operador (`kind: 'op'`, 12h) só acede a `/api/floor`; o ecrã termina a sessão após 3 min sem uso.
 - Fotos de modelos e logótipo guardados como data URL (≤ 500 KB) até haver Cloudinary — migrar no S3.
 - Linha de encomenda com **cor** e **detalhe** (texto livre); fecham com as restantes linhas quando há OP.
-- OP imprimível em PDF (`/production/orders/:id/pdf`, sem custos): artigos (cor/detalhe/grelha), materiais, lotes × etapas (concluídas ou em branco para registo manual) e assinaturas.
+- OP imprimível em PDF (`/production/orders/:id/pdf`, sem custos): artigos (cor/detalhe/grelha), materiais, lotes × etapas (concluídas ou em branco para registo manual) e assinaturas, cada uma com data.
+- **Boneco**: `OrderLine.colors` = `{ garment, parts: { parte: "#rrggbb" } }`; figuras (camisa, bata, calça) em `packages/shared/src/garments.ts`, desenhadas no browser (SVG) e no PDF da OP (mesmos paths).
+- Linha da encomenda mostra as fotos do modelo escolhido.
+- Logótipo (`company.logo`) em todos os PDFs (`apps/api/src/lib/pdf.ts`).
+- **Visão do gestor** no chão de fábrica: operador com `supervisor` (PIN) ou utilizador com `production.view`; peças por etapa, quem está a trabalhar em quê (parado > `production.stalledHours`), OPs e atrasos; actualiza a cada 30 s.
 
 **Ecrã de chão de fábrica** (mobile-first)
 - Login simplificado do operador (PIN) num dispositivo partilhado.
@@ -219,6 +224,8 @@ Configurável sem código:
 - Alerta de stock mínimo (job).
 - Inventário: contagem, diferenças, ajuste com aprovação.
 - Fornecedores e compras (registo simples: fornecedor, itens, custos, data de recepção → entrada de stock).
+- Nova compra: ao escolher o artigo mostra os fornecedores que já o venderam (último preço, mínimo), do histórico de compras.
+- Inventário geral = relatório `inventory` (por armazém, por categoria e artigos, ao custo médio), PDF/Excel.
 - **O stock é gerido exclusivamente nesta plataforma.** Não há stock de produto acabado (produção só por encomenda). O Vendus recebe apenas catálogo e documentos.
 
 ### 5.9 Gestão documental (básica)
@@ -282,6 +289,7 @@ Repositório central de documentos da empresa e dos processos.
 
 **Implementação (S5)**
 - `Receivable` nasce com a factura emitida (ou manual). Estado (aberto/parcial/pago/atraso) é derivado de `paid` e `dueDate`. Cada pagamento gera receita automática (categoria "Recebimentos de clientes"); anular repõe saldo e remove a receita.
+- **Aprovação de despesas**: despesas manuais ficam `PENDING` (excepto abaixo de `finance.expenseAutoApprove` ou lançadas por quem tem `finance.approve`); só `APPROVED` conta nos totais, relatórios e custo real das obras. Despesas automáticas (salários, fornecedores, vales) nascem aprovadas.
 - Comissões: comercial = responsável da proposta (ou do cliente). Regra mais específica por linha da factura: produto > comercial > linha > geral. FIXO com produto = por unidade; sem produto = por documento. Base "recebido" proporcional ao pago. Recalcular o período apaga só as `CALCULATED`.
 - Relatórios no ecrã (JSON) e exportação PDF/Excel pela fila `reports`; "os seus" (CLAUDE.md §7) aplicado no servidor.
 - **Fornecedores e prestadores** (mesma tabela `Supplier` do stock): `Payable` = compra/serviço a pagar (categoria de despesa, centro de custo, vencimento). Cada `SupplierPayment` gera despesa automática (`FinancialEntry.supplierPaymentId`); anular repõe a dívida e remove a despesa. "Pago no acto" cria a dívida já liquidada. Requer `finance.viewAll`. Compras de stock recebidas **não** criam dívida automaticamente.
@@ -294,6 +302,7 @@ Repositório central de documentos da empresa e dos processos.
 **Implementação (S6)**
 - Obras e furos partilham serviço (`apps/api/src/modules/operations`): fases (`ProjectPhase`), consumo de stock (saídas com `sourceType` PROJECT/BOREHOLE), despesas com centro de custo (`FinancialEntry.entity`). Orçado vs real = material (custo médio na saída) + despesas.
 - Proposta de obra em fases → fases da obra com o orçamento de cada fase. Furo → etapas de `boreholes.stages`. Resultado do furo em JSON livre.
+- Limpeza e Jardinagem são linhas separadas (`CLEANING`, `GARDENING`), ambas geram contrato recorrente; checklist de visita por linha (`cleaning.checklist`, `gardening.checklist`).
 - Limpeza: plano no contrato (dias da semana + hora + equipa) gera `ServiceVisit` (idempotente); execução com checklist (`cleaning.checklist`) e registo na timeline.
 - Permissões: módulo `operations` (default: Gestor total; Produção/Stock ver+criar+editar; Comercial/Financeiro ver).
 - Chamadas: eventos `calls` do webhook → `CallLog`; atender = `pre_accept` + `accept` com SDP answer gerado no browser; efectuar só com `callConsentAt`. Sandbox simula sinalização (sem áudio). **Validar com a Meta:** formato exacto dos eventos de chamada e do pedido de permissão de chamada ao cliente.
@@ -328,6 +337,12 @@ Relatórios: vendas, clientes, produção, stock, desempenho, financeiro. Filtro
 - **Mensagens ao trabalhador** (`modules/hr/alerts.ts`): SMS se a flag `sms` estiver activa e houver telefone, senão email. Aniversário (job 08:00, `hr.birthdayMessage`; 29/02 → 28/02) + aviso aos RH no sino. Documentos ligados ao trabalhador (`DocumentLink.entity = 'Employee'`, secção na ficha) com validade: no alerta de validade o trabalhador recebe `hr.documentMessage`. Mensagem vazia = não enviar.
 - **Alertas de atraso** (job `payments-overdue`, 07:20): recebimentos (já existia), dívidas a fornecedores (`finance.payablesAlertDays` antes, 1.º dia de atraso e semanal) e salários (`hr.payDay`: 3 dias antes, no dia e semanalmente enquanto houver valor em falta; mês corrente e 2 anteriores). Sem estado guardado: o calendário decide quando repetir.
 - **Documento justificativo** no pedido de ausência (`Leave.attachmentKey`, mesmo storage dos documentos, URL assinado).
+- **Turnos** (`hr.shifts`, editável no backoffice; `Employee.shift`): atraso e horas extra pelo turno do trabalhador; sem turno = `hr.schedule`. Turnos que atravessam a meia-noite não são suportados (marcações agrupadas por dia).
+- **Vários relógios**: `EmployeeBiometric (device, code)` - n.º diferente em cada relógio (`hr.biometricDevices`). Importação: um ficheiro por relógio, marcações juntam-se antes do cálculo.
+- **Subsídio de chefia** (`headAllowance`) entra no bruto. **13.º mês**: % do salário base na folha em rascunho (`PayrollRun.thirteenthPercent`), com INSS/IRT.
+- **Vales e empréstimos** (`SalaryLoan`, `LoanDeduction`): vale desconta tudo numa folha, empréstimo em prestações; descontados ao processar a folha (nunca líquido negativo), saldo na ficha. Entrega = despesa "Adiantamentos a trabalhadores".
+- **Recibo por SMS**: "Enviar" manda link `/api/hr/recibo/:token` (HMAC, 7 dias, sem login) com `hr.payslipMessage`.
+- Assiduidade individual em PDF/Excel na ficha do trabalhador.
 - **Folhas de salário** (`PayrollRun`, `Payslip`): processamento mensal = base + subsídios + horas extra + produção à peça (operador ligado) + prémios − faltas injustificadas; INSS 3%/8%; IRT por escalões. Regras em `hr.payroll` (backoffice, **a validar pelo contabilista**), guardadas na folha para reprodutibilidade. Rascunho → aprovada → paga. Recibos PDF.
 
 ---

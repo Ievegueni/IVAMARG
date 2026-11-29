@@ -156,6 +156,8 @@ export const orderLineSchema = z.object({
   productModelId: z.string().optional().nullable().transform((v) => v || null),
   sizeGrid: z.record(z.string(), z.coerce.number().int().min(0)).default({}),
   color: optText,
+  // Boneco: cor por parte da peça (figura de GARMENTS).
+  colors: z.object({ garment: z.enum(['SHIRT', 'COAT', 'TROUSERS']), parts: z.record(z.string().max(30), z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida')) }).optional().nullable(),
   details: optText,
   quantity: z.coerce.number().int().min(0).optional(), // se a grelha estiver vazia
   unitPrice: z.coerce.number().int().min(0),

@@ -458,6 +458,7 @@ model OrderLine {
   productModel   ProductModel?         @relation(fields: [productModelId], references: [id])
   sizeGrid       Json                  @default("{}") // { "S": 10, "M": 25 }
   color          String?
+  colors         Json? // boneco: { garment, parts: { body: "#1e3a8a", ... } }
   details        String?
   quantity       Int
   unitPrice      Int

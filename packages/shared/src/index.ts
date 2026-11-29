@@ -5,3 +5,4 @@ export * from './commercial';
 export * from './communication';
 export * from './finance';
 export * from './hr';
+export * from './garments';

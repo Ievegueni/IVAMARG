@@ -1,4 +1,4 @@
-import { formatDate, formatDateTime, PO_STATUS, PRIORITY } from '@ivamarg/shared';
+import { formatDate, formatDateTime, GARMENTS, PART_DEFAULT_COLOR, PO_STATUS, PRIORITY, type GarmentColors } from '@ivamarg/shared';
 import PDFDocument from 'pdfkit';
 import { companyLogo, drawLogo } from '../../lib/pdf';
 import { getSetting } from '../../lib/settings';
@@ -84,6 +84,41 @@ export async function productionOrderPdf(po: PO): Promise<Buffer> {
       String(i.quantity),
     ]),
   );
+
+  // Boneco de cada artigo com as cores por parte.
+  const figures = po.items.filter((i) => i.orderLine.colors);
+  if (figures.length) {
+    section('Cores por parte da peça');
+    const w = 100;
+    let x = left;
+    let rowTop = doc.y;
+    let rowH = 0;
+    for (const i of figures) {
+      const c = i.orderLine.colors as unknown as GarmentColors;
+      const g = GARMENTS[c.garment];
+      if (!g) continue;
+      const h = (g.height * w) / 200;
+      const labels = g.parts.map((p) => p.label);
+      const blockH = h + 16 + labels.length * 11;
+      if (x + w + 70 > left + width) { x = left; rowTop += rowH + 10; rowH = 0; }
+      if (rowTop + blockH > bottom()) { doc.addPage(); rowTop = doc.y; x = left; rowH = 0; }
+      doc.font('Helvetica-Bold').fontSize(8).fillColor('#000').text(i.productModel.reference, x, rowTop, { width: w + 70, lineBreak: false, ellipsis: true });
+      doc.save().translate(x, rowTop + 12).scale(w / 200);
+      for (const part of g.parts) doc.path(part.d).lineWidth(2).fillAndStroke(c.parts[part.key] ?? PART_DEFAULT_COLOR, '#334155');
+      doc.restore();
+      // Legenda: quadrado com a cor + nome da parte.
+      let ly = rowTop + 12;
+      for (const part of g.parts) {
+        doc.rect(x + w + 6, ly + 1, 7, 7).lineWidth(0.5).fillAndStroke(c.parts[part.key] ?? PART_DEFAULT_COLOR, '#334155');
+        doc.font('Helvetica').fontSize(7).fillColor('#334155').text(part.label, x + w + 16, ly, { width: 54, lineBreak: false });
+        ly += 11;
+      }
+      rowH = Math.max(rowH, Math.max(h + 14, ly - rowTop));
+      x += w + 80;
+    }
+    doc.y = rowTop + rowH + 12;
+    doc.x = left;
+  }
 
   const materials = po.status === 'DRAFT'
     ? po.shortages.map((s) => [`${s.code} - ${s.name}`, `${qty(s.required)} ${s.unit}`, `${qty(s.available)} ${s.unit}`, s.shortage ? `Falta ${qty(s.shortage)}` : 'OK'])

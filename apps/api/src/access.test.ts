@@ -11,7 +11,8 @@ const PUBLIC = new Set([
   'GET /api/webhooks/meta', 'POST /api/webhooks/meta', // assinatura Meta
   'GET /api/files', // URL assinado (HMAC + expiração)
   // Chão de fábrica: token de operador validado dentro de cada rota (operatorOf)
-  'POST /api/floor/login', 'GET /api/floor/lots/:code', 'POST /api/floor/start', 'POST /api/floor/logs/:id/finish', 'GET /api/floor/my-open', 'GET /api/floor/defect-types',
+  'POST /api/floor/login', 'GET /api/floor/lots/:code', 'POST /api/floor/start', 'POST /api/floor/logs/:id/finish', 'GET /api/floor/my-open', 'GET /api/floor/defect-types', 'GET /api/floor/overview', // token de operador supervisor
+  'GET /api/hr/recibo/:token', // link do recibo enviado ao trabalhador (HMAC + expiração)
 ]);
 
 describe('controlo de acesso', () => {
