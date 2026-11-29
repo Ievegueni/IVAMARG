@@ -42,7 +42,7 @@ export async function productionConfigRoutes(app: FastifyInstance) {
   crud('/defect-types', 'DefectType', prisma.defectType as never, defectTypeSchema, { name: 'asc' });
 
   // ── Operadores (PIN guardado só como HMAC; único para entrar só com o PIN) ──
-  const opSelect = { id: true, name: true, code: true, sectionId: true, payModel: true, fixedSalary: true, active: true, pinLookup: true, section: { select: { name: true } } };
+  const opSelect = { id: true, name: true, code: true, sectionId: true, payModel: true, fixedSalary: true, supervisor: true, active: true, pinLookup: true, section: { select: { name: true } } };
   const publicOp = <T extends { pinLookup: string | null }>({ pinLookup: p, ...o }: T) => ({ ...o, hasPin: !!p });
 
   app.get('/operators', view, async () => (await prisma.operator.findMany({ select: opSelect, orderBy: { name: 'asc' } })).map(publicOp));

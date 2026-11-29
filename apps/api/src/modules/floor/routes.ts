@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { audit } from '../../lib/audit';
 import { AppError, notFound, unauthorized } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
+import { floorOverview } from '../dashboard/routes';
 import { lotFlow } from '../production/calc';
 import { pinLookup } from '../production/config.routes';
 import { finishStage, startStage, type Actor } from '../production/service';
@@ -12,7 +13,7 @@ import { finishStage, startStage, type Actor } from '../production/service';
 // Token próprio (kind: 'op'), curto, que não dá acesso ao resto da API.
 const OP_TTL = '12h';
 
-async function operatorOf(app: FastifyInstance, req: FastifyRequest): Promise<Actor> {
+async function operatorOf(app: FastifyInstance, req: FastifyRequest): Promise<Actor & { supervisor: boolean }> {
   const token = req.headers.authorization?.replace(/^Bearer /, '');
   if (!token) throw unauthorized();
   let p: { sub: string; kind?: string };
@@ -24,7 +25,7 @@ async function operatorOf(app: FastifyInstance, req: FastifyRequest): Promise<Ac
   if (p.kind !== 'op') throw unauthorized();
   const op = await prisma.operator.findUnique({ where: { id: p.sub } });
   if (!op?.active) throw unauthorized('Operador inactivo');
-  return { operatorId: op.id, ip: req.ip };
+  return { operatorId: op.id, ip: req.ip, supervisor: op.supervisor };
 }
 
 export async function floorRoutes(app: FastifyInstance) {
@@ -33,7 +34,7 @@ export async function floorRoutes(app: FastifyInstance) {
     const op = await prisma.operator.findUnique({ where: { pinLookup: pinLookup(pin) }, include: { section: { select: { name: true } } } });
     if (!op?.active) throw new AppError(401, 'INVALID_PIN', 'PIN incorrecto');
     await audit({ ip: req.ip }, { entity: 'Operator', entityId: op.id, action: 'floor_login' });
-    return { token: app.jwt.sign({ sub: op.id, kind: 'op' }, { expiresIn: OP_TTL }), operator: { id: op.id, name: op.name, code: op.code, section: op.section?.name ?? null } };
+    return { token: app.jwt.sign({ sub: op.id, kind: 'op' }, { expiresIn: OP_TTL }), operator: { id: op.id, name: op.name, code: op.code, section: op.section?.name ?? null, supervisor: op.supervisor } };
   });
 
   /** Lote pelo token do QR (ou nº do lote escrito à mão). */
@@ -68,6 +69,12 @@ export async function floorRoutes(app: FastifyInstance) {
     return startStage(actor, { ...d, operatorId: actor.operatorId, supplierId: null });
   });
   app.post<{ Params: { id: string } }>('/logs/:id/finish', async (req) => finishStage(await operatorOf(app, req), req.params.id, stageFinishSchema.parse(req.body)));
+
+  // Visão do gestor (operador marcado como supervisor).
+  app.get('/overview', async (req) => {
+    if (!(await operatorOf(app, req)).supervisor) throw new AppError(403, 'FORBIDDEN', 'Só para supervisores');
+    return floorOverview();
+  });
 
   app.get('/my-open', async (req) => {
     const { operatorId } = await operatorOf(app, req);

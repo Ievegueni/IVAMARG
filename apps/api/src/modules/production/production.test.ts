@@ -196,6 +196,13 @@ describe('produção ponta a ponta', () => {
     const sew = await floor('POST', '/start', { lotId: lot.id, stageId: st('Costura').id, quantity: 3 });
     expect(sew.status).toBe(200);
     expect((await floor('GET', '/my-open')).body.some((l: { id: string }) => l.id === sew.body.id)).toBe(true);
+    // Visão do gestor: só supervisores (PIN) ou utilizadores com acesso à produção.
+    expect((await floor('GET', '/overview')).status).toBe(403);
+    await admin.call('PATCH', `/production/config/operators/${opPiece}`, { supervisor: true });
+    const ov = (await floor('GET', '/overview')).body;
+    expect(ov.working.find((w: { id: string }) => w.id === sew.body.id)).toMatchObject({ stage: 'Costura', qty: 3, lot: lot.number, stalled: false });
+    expect((await prod.call('GET', '/dashboard/floor')).body.working.some((w: { id: string }) => w.id === sew.body.id)).toBe(true);
+    await admin.call('PATCH', `/production/config/operators/${opPiece}`, { supervisor: false });
     const sewDone = await floor('POST', `/logs/${sew.body.id}/finish`, { qtyDone: 3 });
     expect(sewDone.body.log.labourCost).toBe(3 * 150); // valor específico do modelo
 

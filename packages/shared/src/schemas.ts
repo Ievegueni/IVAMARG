@@ -252,6 +252,7 @@ export const operatorSchema = z.object({
   sectionId: z.string().optional().nullable(),
   payModel: z.enum(keys(PAY_MODEL)).default('PIECE'),
   fixedSalary: z.coerce.number().int().min(0).default(0),
+  supervisor: z.boolean().default(false),
   active: z.boolean().default(true),
 });
 export const stageRateSchema = z.object({ stageId: z.string(), productModelId: z.string().optional().nullable(), rate: z.coerce.number().int().min(0) });
@@ -488,7 +489,7 @@ export const employeeSchema = z.object({
   status: z.enum(keys(EMPLOYEE_STATUS)).default('ACTIVE'),
   operatorId: z.string().optional().nullable().transform((v) => v || null),
   shift: optText,
-  biometrics: z.array(z.object({ device: z.string().trim().min(1, 'Relógio obrigatório'), code: z.string().trim().min(1, 'N.º obrigatório').max(40) })).default([]),
+  biometrics: z.array(z.object({ device: z.string().trim().min(1, 'Relógio obrigatório'), code: z.string().trim().min(1, 'N.º obrigatório').max(40) })).optional(),
   notes: optText,
 });
 const hhmm = z.string().regex(/^\d{2}:\d{2}$/, 'Hora inválida').optional().nullable().or(z.literal('')).transform((v) => v || null);

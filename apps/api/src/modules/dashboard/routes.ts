@@ -1,6 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import { todayLuanda } from '../../jobs/alerts';
 import { prisma } from '../../lib/prisma';
+import { getSetting } from '../../lib/settings';
 import { D } from '../stock/core';
 import { lotFlow } from '../production/calc';
 import { orderMargin } from '../production/service';
@@ -51,6 +52,32 @@ async function production(now: Date) {
     return { id: p.id, number: p.number, client: p.order.client.name, orderNumber: p.order.number, deadline: p.order.deadline, quantity: qty, done, progress: qty ? Math.round((done / qty) * 100) : 0 };
   });
   return { stages: stages.rows, bottleneck: stages.bottleneck, openLots: stages.openLots, ops, piecesToday: finishedToday?._sum.qtyDone ?? 0, lateOrders: late };
+}
+
+/** Chão de fábrica (gestor): produção do dia, etapas, OPs em curso e quem está a trabalhar em quê. */
+export async function floorOverview(now = new Date()) {
+  const [prod, open, stalledHours] = await Promise.all([
+    production(now),
+    prisma.stageLog.findMany({
+      where: { finishedAt: null, lot: { productionOrder: { status: 'RELEASED' } } },
+      include: {
+        stage: { select: { name: true, type: true } },
+        operator: { select: { name: true, code: true } },
+        supplier: { select: { name: true } },
+        lot: { select: { number: true, size: true, productModel: { select: { reference: true, name: true } }, productionOrder: { select: { number: true, order: { select: { client: { select: { name: true } } } } } } } },
+      },
+      orderBy: { startedAt: 'asc' },
+    }),
+    getSetting('production.stalledHours', 4),
+  ]);
+  const working = open.map((l) => {
+    const minutes = Math.round((now.getTime() - l.startedAt.getTime()) / 60_000);
+    return {
+      id: l.id, stage: l.stage.name, external: l.stage.type === 'EXTERNAL', who: l.operator?.name ?? l.supplier?.name ?? '-', qty: l.qtyIn, startedAt: l.startedAt, minutes,
+      stalled: minutes > stalledHours * 60, lot: l.lot.number, size: l.lot.size, model: `${l.lot.productModel.reference} - ${l.lot.productModel.name}`, po: l.lot.productionOrder.number, client: l.lot.productionOrder.order.client.name,
+    };
+  });
+  return { ...prod, working, stalledHours };
 }
 
 async function quality(now: Date) {
@@ -168,6 +195,8 @@ export async function dashboardRoutes(app: FastifyInstance) {
     const [com, tasks, clients] = await Promise.all([commercial(now, u.id), myTasks(u.id, now), prisma.client.count({ where: { deletedAt: null, ownerId: u.id } })]);
     return { ...com, tasks, clients };
   });
+
+  app.get('/floor', { preHandler: app.guard('production.view') }, () => floorOverview());
 
   app.get('/production', { preHandler: app.guard('production.view') }, async () => {
     const now = new Date();

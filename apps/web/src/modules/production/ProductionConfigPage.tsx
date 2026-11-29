@@ -7,7 +7,7 @@ import { useStages, useWarehouses, type PStage } from '../../lib/options';
 import { useAction, useApi } from '../../lib/useApi';
 
 type Section = { id: string; name: string; active: boolean };
-type Operator = { id: string; name: string; code: string; sectionId: string | null; payModel: keyof typeof PAY_MODEL; fixedSalary: number; active: boolean; hasPin: boolean; section: { name: string } | null };
+type Operator = { id: string; name: string; code: string; sectionId: string | null; payModel: keyof typeof PAY_MODEL; fixedSalary: number; supervisor: boolean; active: boolean; hasPin: boolean; section: { name: string } | null };
 type Rate = { id: string; stageId: string; productModelId: string | null; rate: number; stage: { name: string }; productModel: { reference: string; name: string } | null };
 
 export function ProductionConfigPage() {
@@ -106,7 +106,7 @@ function OperatorsTab() {
       <Table head={['Código', 'Nome', 'Secção', 'Pagamento', 'Fixo mensal', 'PIN', '']}>
         {ops.data?.map((o) => (
           <tr key={o.id} className={o.active ? '' : 'opacity-50'}>
-            <Td className="font-mono text-xs">{o.code}</Td><Td className="font-medium">{o.name}</Td><Td>{o.section?.name ?? '-'}</Td>
+            <Td className="font-mono text-xs">{o.code}</Td><Td className="font-medium">{o.name}{o.supervisor && <Badge tone="slate">Supervisor</Badge>}</Td><Td>{o.section?.name ?? '-'}</Td>
             <Td>{PAY_MODEL[o.payModel]}</Td><Td>{o.payModel === 'PIECE' ? '-' : formatKz(o.fixedSalary)}</Td>
             <Td>{o.hasPin ? <Badge tone="green">Definido</Badge> : <Badge tone="amber">Sem PIN</Badge>}</Td>
             <Td className="text-right">{editable && <button className="text-brand-600 hover:underline" onClick={() => setEditing(o)}>Editar</button>}</Td>
@@ -120,7 +120,7 @@ function OperatorsTab() {
 }
 
 function OperatorForm({ op, sections, onClose, onSave, error }: { op: Operator | null; sections: Section[]; onClose: () => void; onSave: (b: object) => void; error: string }) {
-  const [f, setF] = useState({ name: op?.name ?? '', code: op?.code ?? '', sectionId: op?.sectionId ?? '', payModel: op?.payModel ?? 'PIECE', fixedSalary: op?.fixedSalary ?? 0, active: op?.active ?? true, pin: '' });
+  const [f, setF] = useState({ name: op?.name ?? '', code: op?.code ?? '', sectionId: op?.sectionId ?? '', payModel: op?.payModel ?? 'PIECE', fixedSalary: op?.fixedSalary ?? 0, supervisor: op?.supervisor ?? false, active: op?.active ?? true, pin: '' });
   return (
     <Modal open title={op ? `Operador ${op.code}` : 'Novo operador'} onClose={onClose}>
       <form onSubmit={(e: FormEvent) => { e.preventDefault(); onSave({ ...f, sectionId: f.sectionId || null, pin: f.pin || undefined }); }} className="space-y-4">
@@ -144,6 +144,7 @@ function OperatorForm({ op, sections, onClose, onSave, error }: { op: Operator |
           {f.payModel !== 'PIECE' && <Field label="Fixo mensal (Kz)"><Input type="number" min={0} step={1} value={f.fixedSalary} onChange={(e) => setF({ ...f, fixedSalary: Number(e.target.value) })} /></Field>}
           <Field label={op?.hasPin ? 'Novo PIN (vazio = manter)' : 'PIN (4 a 6 dígitos)'}><Input inputMode="numeric" pattern="\d{4,6}" value={f.pin} onChange={(e) => setF({ ...f, pin: e.target.value })} autoComplete="off" /></Field>
         </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.supervisor} onChange={(e) => setF({ ...f, supervisor: e.target.checked })} /> Supervisor (no chão de fábrica vê tudo o que está a decorrer)</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activo</label>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
       </form>

@@ -821,6 +821,7 @@ model Operator {
   section     ProductionSection? @relation(fields: [sectionId], references: [id])
   payModel    PayModel           @default(PIECE)
   fixedSalary Int                @default(0) // mensal, Kz
+  supervisor  Boolean            @default(false) // no chão de fábrica vê tudo o que está a decorrer
   active      Boolean            @default(true)
   logs        StageLog[]
   employee    Employee?

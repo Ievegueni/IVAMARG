@@ -37,6 +37,7 @@ const settings = [
   { key: 'proposals.validityDays', value: 30, label: 'Validade das propostas (dias)', description: 'Validade sugerida em propostas novas.' },
   { key: 'production.opMode', value: 'PER_ORDER', label: 'Ordens de produção', description: 'PER_ORDER = 1 OP por encomenda; PER_LINE = 1 OP por linha da encomenda.' },
   { key: 'production.lotSize', value: 50, label: 'Tamanho máximo do lote (peças)', description: 'Cada tamanho é dividido em lotes até este número de peças.' },
+  { key: 'production.stalledHours', value: 4, label: 'Etapa parada (horas)', description: 'Trabalho iniciado há mais destas horas sem ser concluído aparece como parado na visão do gestor (chão de fábrica).' },
   { key: 'production.minMarginPct', value: 20, label: 'Margem mínima por encomenda (%)', description: 'Abaixo disto a encomenda é sinalizada.' },
   { key: 'stock.alertRoles', value: 'stock.edit', label: 'Alertas de stock mínimo', description: 'Permissão de quem recebe o alerta diário de stock mínimo.' },
   { key: 'documents.alertDays', value: [30, 15, 7], label: 'Alertas de validade de documentos (dias antes)', description: 'Separados por vírgula. Também é enviado alerta no dia em que expira.' },

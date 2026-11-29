@@ -69,7 +69,7 @@ export async function createEmployee(ctx: Ctx, d: EmployeeData) {
   await checkBiometric(d.biometrics);
   const { biometrics, ...data } = d;
   return prisma.$transaction(async (tx) => {
-    const e = await tx.employee.create({ data: { ...data, number: await nextNumber(tx, 'FUN'), createdById: ctx.userId, biometrics: { create: biometrics } }, include: { biometrics: true } });
+    const e = await tx.employee.create({ data: { ...data, number: await nextNumber(tx, 'FUN'), createdById: ctx.userId, biometrics: { create: biometrics ?? [] } }, include: { biometrics: true } });
     await audit(ctx, { entity: 'Employee', entityId: e.id, action: 'create', after: e }, tx);
     return e;
   });
