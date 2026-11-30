@@ -6,6 +6,7 @@ import { ClientSelect } from '../../components/ClientSelect';
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Pagination, Select, Table, Td, Textarea } from '../../components/ui';
 import { api, toQuery } from '../../lib/api';
 import { errMsg, localDate, toDateInput } from '../../lib/format';
+import { useBusinessLines } from '../../lib/options';
 import { useApi, type Page } from '../../lib/useApi';
 import { DocumentsPanel } from '../documents/DocumentsPage';
 import { IssueInvoiceButton } from '../invoices/InvoicesPage';
@@ -22,6 +23,7 @@ type Contract = {
   renewalNoticeDays: number;
   status: keyof typeof CONTRACT_STATUS;
   notes: string | null;
+  businessLineId: string | null;
   client: { id: string; name: string };
   proposal: { id: string; number: string } | null;
 };
@@ -70,8 +72,10 @@ function ContractForm({ contract, onClose, onSaved }: { contract: Contract | nul
   const { can } = useAuth();
   const editable = contract ? can('pipeline.edit') : can('pipeline.create');
   const [client, setClient] = useState(contract?.client ?? null);
+  const lines = useBusinessLines();
   const [f, setF] = useState({
     title: contract?.title ?? '',
+    businessLineId: contract?.businessLineId ?? '',
     startDate: toDateInput(contract?.startDate) || localDate(),
     endDate: toDateInput(contract?.endDate),
     value: contract?.value ?? 0,
@@ -85,7 +89,7 @@ function ContractForm({ contract, onClose, onSaved }: { contract: Contract | nul
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     if (!client) return setError('Seleccione o cliente');
-    const body = { ...f, clientId: client.id, endDate: f.endDate || null };
+    const body = { ...f, clientId: client.id, endDate: f.endDate || null, businessLineId: f.businessLineId || null };
     try {
       await api(contract ? `/contracts/${contract.id}` : '/contracts', { method: contract ? 'PATCH' : 'POST', body });
       onSaved();
@@ -99,6 +103,12 @@ function ContractForm({ contract, onClose, onSaved }: { contract: Contract | nul
         <Alert>{error}</Alert>
         <Field label="Cliente"><ClientSelect value={client} onChange={setClient} disabled={!!contract} /></Field>
         <Field label="Título"><Input required disabled={!editable} value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+        <Field label="Linha de negócio">
+          <Select disabled={!editable} value={f.businessLineId} onChange={(e) => setF({ ...f, businessLineId: e.target.value })}>
+            <option value="">(sem linha)</option>
+            {lines.data?.filter((l) => l.active || l.id === f.businessLineId).map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
+          </Select>
+        </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Início"><Input type="date" required disabled={!editable} value={f.startDate} onChange={(e) => setF({ ...f, startDate: e.target.value })} /></Field>
           <Field label="Fim (vazio = indeterminado)"><Input type="date" disabled={!editable} value={f.endDate} onChange={(e) => setF({ ...f, endDate: e.target.value })} /></Field>

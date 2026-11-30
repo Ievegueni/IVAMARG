@@ -32,20 +32,26 @@ export async function operationRoutes(app: FastifyInstance) {
     });
   }
 
-  // ── Limpeza e jardinagem: visitas dos contratos recorrentes ──
+  // ── Limpeza e jardinagem (páginas separadas): visitas dos contratos recorrentes ──
+  // ?kind=GARDENING → só contratos da linha Jardinagem; ?kind=CLEANING → todos os outros (incl. sem linha).
+  const serviceKind = z.enum(['CLEANING', 'GARDENING']).optional();
+  const contractsOfKind = (kind?: 'CLEANING' | 'GARDENING') =>
+    kind === 'GARDENING' ? { businessLine: { kind: 'GARDENING' as const } }
+    : kind === 'CLEANING' ? { OR: [{ businessLineId: null }, { businessLine: { kind: { not: 'GARDENING' as const } } }] }
+    : {};
   app.get('/visits', view, async (req) => {
-    const q = z.object({ from: z.coerce.date(), to: z.coerce.date(), contractId: z.string().optional() }).parse(req.query);
+    const q = z.object({ from: z.coerce.date(), to: z.coerce.date(), contractId: z.string().optional(), kind: serviceKind }).parse(req.query);
     return prisma.serviceVisit.findMany({
-      where: { scheduledAt: { gte: q.from, lt: q.to }, ...(q.contractId && { contractId: q.contractId }) },
+      where: { scheduledAt: { gte: q.from, lt: q.to }, ...(q.contractId && { contractId: q.contractId }), ...(q.kind && { contract: contractsOfKind(q.kind) }) },
       include: { contract: { select: { id: true, number: true, title: true, client: { select: { id: true, name: true } } } } },
       orderBy: { scheduledAt: 'asc' },
     });
   });
   app.post<Id>('/contracts/:id/plan-visits', edit, (req) => planVisits(ctxOf(req), req.params.id, visitPlanSchema.parse(req.body)));
   app.patch<Id>('/visits/:id', edit, (req) => updateVisit(ctxOf(req), req.params.id, visitUpdateSchema.parse(req.body)));
-  app.get('/cleaning-contracts', view, () =>
+  app.get('/cleaning-contracts', view, (req) =>
     prisma.contract.findMany({
-      where: { deletedAt: null, status: 'ACTIVE', periodicity: { not: 'ONE_TIME' } },
+      where: { deletedAt: null, status: 'ACTIVE', periodicity: { not: 'ONE_TIME' }, ...contractsOfKind(z.object({ kind: serviceKind }).parse(req.query).kind) },
       include: { client: { select: { id: true, name: true } }, _count: { select: { visits: true } } },
       orderBy: { number: 'asc' },
     }),

@@ -12,12 +12,12 @@ type Visit = { id: string; scheduledAt: string; team: string | null; status: key
 const DAYS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom'];
 const dayKey = (d: string | Date) => new Intl.DateTimeFormat('pt-PT', { timeZone: TIMEZONE, weekday: 'long', day: '2-digit', month: '2-digit' }).format(new Date(d));
 
-export function CleaningPage() {
+export function CleaningPage({ kind }: { kind: 'CLEANING' | 'GARDENING' }) {
   const { can } = useAuth();
-  const contracts = useApi<Contract[]>('/operations/cleaning-contracts');
+  const contracts = useApi<Contract[]>(`/operations/cleaning-contracts${toQuery({ kind })}`);
   const [weekStart, setWeekStart] = useState(() => { const d = new Date(); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d; });
   const to = new Date(weekStart.getTime() + 7 * 86400000);
-  const visits = useApi<Visit[]>(`/operations/visits${toQuery({ from: weekStart.toISOString(), to: to.toISOString() })}`);
+  const visits = useApi<Visit[]>(`/operations/visits${toQuery({ from: weekStart.toISOString(), to: to.toISOString(), kind })}`);
   const [planning, setPlanning] = useState<Contract | null>(null);
   const [open, setOpen] = useState<Visit | null>(null);
   const grouped = new Map<string, Visit[]>();
@@ -25,7 +25,7 @@ export function CleaningPage() {
 
   return (
     <>
-      <PageHeader title="Limpeza e jardinagem" />
+      <PageHeader title={kind === 'GARDENING' ? 'Jardinagem' : 'Limpeza'} />
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div>
           <div className="mb-3 flex flex-wrap items-center gap-2">
