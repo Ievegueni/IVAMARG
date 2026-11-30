@@ -1,5 +1,4 @@
 import loginBg from '../../assets/login-bg.jpg';
-import { LogoMark } from '../../components/Logo';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
@@ -7,20 +6,18 @@ import { Alert, Button, Field, Input } from '../../components/ui';
 import { api } from '../../lib/api';
 
 /**
- * Ecrã de entrada: imagem da marca em ecrã inteiro. No computador o logótipo da imagem ocupa o centro,
- * por isso o formulário fica numa barra por baixo dele (object-position 90% mantém o logótipo inteiro de 4:3 a 21:9).
- * No telemóvel: cartão ao centro.
+ * Ecrã de entrada: imagem da marca (recortada à volta do logótipo, 2,4:1) à largura do ecrã, no topo, a fundir-se
+ * no fundo escuro (#0e0e0e = cor da base da imagem). O logótipo acaba a ~22vw do topo; o formulário fica a meio
+ * da página, nunca acima de 24vw para não tapar o logótipo.
  */
 function AuthShell({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-slate-950 p-4 lg:justify-end lg:pb-[7vh]">
-      <img src={loginBg} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[90%_50%]" />
-      <div className="absolute inset-0 bg-slate-950/30 lg:bg-gradient-to-b lg:from-transparent lg:via-transparent lg:to-slate-950/60" aria-hidden />
+    <div className="relative flex min-h-screen flex-col items-center overflow-hidden bg-[#0e0e0e] px-4 pt-[max(30vw,calc(50vh-6rem))] pb-8 lg:pt-[max(24vw,calc(50vh-6rem))]">
+      <div className="absolute inset-x-0 top-0" aria-hidden>
+        <img src={loginBg} alt="" className="block w-full" />
+        <div className="absolute inset-x-0 bottom-0 h-1/3 bg-gradient-to-b from-transparent to-[#0e0e0e]" />
+      </div>
       <main className={`relative w-full max-w-sm rounded-2xl bg-white/95 p-6 shadow-2xl ring-1 ring-white/20 backdrop-blur sm:p-8 lg:p-6 ${wide ? 'lg:max-w-3xl' : 'lg:max-w-md'}`}>
-        <div className="mb-6 flex flex-col items-center text-center lg:hidden" role="img" aria-label="Ivamarg">
-          <LogoMark className="w-20" diamond="#1f1f23" />
-          <p className="mt-2 pl-[0.3em] text-lg font-medium tracking-[0.3em] text-slate-900">IVAMARG</p>
-        </div>
         <h1 className="text-xl font-semibold tracking-tight text-slate-900 lg:text-lg">{title}</h1>
         <div className="mt-5 lg:mt-3">{children}</div>
       </main>
