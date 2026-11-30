@@ -6,6 +6,8 @@ import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Ta
 import { api, toQuery } from '../../lib/api';
 import { errMsg } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
+import { useBusinessLines } from '../../lib/options';
+import { ContractForm } from '../contracts/ContractsPage';
 
 type Contract = { id: string; number: string; title: string; client: { id: string; name: string }; visitDays: number[]; visitTime: string | null; visitTeam: string | null; _count: { visits: number } };
 type Visit = { id: string; scheduledAt: string; team: string | null; status: keyof typeof VISIT_STATUS; notes: string | null; executedAt: string | null; checklist: { item: string; done: boolean }[]; contract: { id: string; number: string; title: string; client: { id: string; name: string } } };
@@ -20,12 +22,14 @@ export function CleaningPage({ kind }: { kind: 'CLEANING' | 'GARDENING' }) {
   const visits = useApi<Visit[]>(`/operations/visits${toQuery({ from: weekStart.toISOString(), to: to.toISOString(), kind })}`);
   const [planning, setPlanning] = useState<Contract | null>(null);
   const [open, setOpen] = useState<Visit | null>(null);
+  const [creating, setCreating] = useState(false);
+  const line = useBusinessLines().data?.find((l) => l.kind === kind);
   const grouped = new Map<string, Visit[]>();
   for (const v of visits.data ?? []) grouped.set(dayKey(v.scheduledAt), [...(grouped.get(dayKey(v.scheduledAt)) ?? []), v]);
 
   return (
     <>
-      <PageHeader title={kind === 'GARDENING' ? 'Jardinagem' : 'Limpeza'} />
+      <PageHeader title={kind === 'GARDENING' ? 'Jardinagem' : 'Limpeza'} actions={can('pipeline.create') && <Button onClick={() => setCreating(true)}>Novo trabalho</Button>} />
       <div className="grid gap-6 lg:grid-cols-[1fr_380px]">
         <div>
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -53,7 +57,7 @@ export function CleaningPage({ kind }: { kind: 'CLEANING' | 'GARDENING' }) {
           </div>
         </div>
         <Card>
-          <h3 className="px-4 pt-4 text-sm font-semibold">Contratos recorrentes activos</h3>
+          <h3 className="px-4 pt-4 text-sm font-semibold">Trabalhos activos</h3>
           <Table head={['Contrato', 'Plano', '']} empty={contracts.data?.length === 0}>
             {contracts.data?.map((c) => (
               <tr key={c.id}>
@@ -66,6 +70,7 @@ export function CleaningPage({ kind }: { kind: 'CLEANING' | 'GARDENING' }) {
         </Card>
       </div>
       {planning && <PlanForm c={planning} onClose={() => setPlanning(null)} onDone={() => { setPlanning(null); contracts.reload(); visits.reload(); }} />}
+      {creating && <ContractForm contract={null} defaultBusinessLineId={line?.id} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); contracts.reload(); }} />}
       {open && <VisitForm v={open} onClose={() => setOpen(null)} onSaved={() => { setOpen(null); visits.reload(); }} />}
     </>
   );

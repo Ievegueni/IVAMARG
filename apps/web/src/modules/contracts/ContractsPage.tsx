@@ -68,14 +68,14 @@ export function ContractsPage() {
   );
 }
 
-function ContractForm({ contract, onClose, onSaved }: { contract: Contract | null; onClose: () => void; onSaved: () => void }) {
+export function ContractForm({ contract, defaultBusinessLineId, onClose, onSaved }: { contract: Contract | null; defaultBusinessLineId?: string; onClose: () => void; onSaved: () => void }) {
   const { can } = useAuth();
   const editable = contract ? can('pipeline.edit') : can('pipeline.create');
   const [client, setClient] = useState(contract?.client ?? null);
   const lines = useBusinessLines();
   const [f, setF] = useState({
     title: contract?.title ?? '',
-    businessLineId: contract?.businessLineId ?? '',
+    businessLineId: contract ? (contract.businessLineId ?? '') : (defaultBusinessLineId ?? ''),
     startDate: toDateInput(contract?.startDate) || localDate(),
     endDate: toDateInput(contract?.endDate),
     value: contract?.value ?? 0,

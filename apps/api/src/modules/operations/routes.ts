@@ -33,13 +33,15 @@ export async function operationRoutes(app: FastifyInstance) {
   }
 
   // ── Limpeza e jardinagem (páginas separadas): visitas dos contratos recorrentes ──
-  // ?kind=GARDENING → só contratos da linha Jardinagem; ?kind=CLEANING → todos os outros (incl. sem linha).
+  // ?kind=GARDENING → contratos da linha Jardinagem; ?kind=CLEANING → linha Limpeza ou sem linha. Inclui trabalhos pontuais.
   const serviceKind = z.enum(['CLEANING', 'GARDENING']).optional();
   // Contract só tem businessLineId (sem relação no Prisma): filtra pelos ids das linhas de jardinagem.
   const contractsOfKind = async (kind?: 'CLEANING' | 'GARDENING') => {
     if (!kind) return {};
     const ids = (await prisma.businessLine.findMany({ where: { kind: 'GARDENING' }, select: { id: true } })).map((l) => l.id);
-    return kind === 'GARDENING' ? { businessLineId: { in: ids } } : { OR: [{ businessLineId: null }, { businessLineId: { notIn: ids } }] };
+    if (kind === 'GARDENING') return { businessLineId: { in: ids } };
+    const cleaning = (await prisma.businessLine.findMany({ where: { kind: 'CLEANING' }, select: { id: true } })).map((l) => l.id);
+    return { OR: [{ businessLineId: null }, { businessLineId: { in: cleaning } }] };
   };
   app.get('/visits', view, async (req) => {
     const q = z.object({ from: z.coerce.date(), to: z.coerce.date(), contractId: z.string().optional(), kind: serviceKind }).parse(req.query);
@@ -53,7 +55,7 @@ export async function operationRoutes(app: FastifyInstance) {
   app.patch<Id>('/visits/:id', edit, (req) => updateVisit(ctxOf(req), req.params.id, visitUpdateSchema.parse(req.body)));
   app.get('/cleaning-contracts', view, async (req) =>
     prisma.contract.findMany({
-      where: { deletedAt: null, status: 'ACTIVE', periodicity: { not: 'ONE_TIME' }, ...(await contractsOfKind(z.object({ kind: serviceKind }).parse(req.query).kind)) },
+      where: { deletedAt: null, status: 'ACTIVE', ...(await contractsOfKind(z.object({ kind: serviceKind }).parse(req.query).kind)) },
       include: { client: { select: { id: true, name: true } }, _count: { select: { visits: true } } },
       orderBy: { number: 'asc' },
     }),
