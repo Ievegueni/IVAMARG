@@ -6,21 +6,25 @@ import { useAuth } from '../../app/auth';
 import { Alert, Button, Field, Input } from '../../components/ui';
 import { api } from '../../lib/api';
 
-/** Ecrã de entrada: imagem da marca em ecrã inteiro, formulário num cartão à frente. */
-function AuthShell({ title, children }: { title: string; children: ReactNode }) {
+/**
+ * Ecrã de entrada: imagem da marca em ecrã inteiro. No computador o logótipo da imagem ocupa o centro,
+ * por isso o formulário fica numa barra por baixo dele (object-position 90% mantém o logótipo inteiro de 4:3 a 21:9).
+ * No telemóvel: cartão ao centro.
+ */
+function AuthShell({ title, wide, children }: { title: string; wide?: boolean; children: ReactNode }) {
   return (
-    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4">
-      <img src={loginBg} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[75%_50%]" />
-      <div className="absolute inset-0 bg-slate-950/40" aria-hidden />
-      <main className="relative w-full max-w-sm rounded-2xl bg-white/95 p-8 shadow-2xl ring-1 ring-white/20 backdrop-blur">
-        <div className="mb-6 flex flex-col items-center text-center" role="img" aria-label="Ivamarg">
-          <LogoMark className="w-24" diamond="#1f1f23" />
+    <div className="relative flex min-h-screen flex-col items-center justify-center overflow-hidden bg-slate-950 p-4 lg:justify-end lg:pb-[7vh]">
+      <img src={loginBg} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[90%_50%]" />
+      <div className="absolute inset-0 bg-slate-950/30 lg:bg-gradient-to-b lg:from-transparent lg:via-transparent lg:to-slate-950/60" aria-hidden />
+      <main className={`relative w-full max-w-sm rounded-2xl bg-white/95 p-6 shadow-2xl ring-1 ring-white/20 backdrop-blur sm:p-8 lg:p-6 ${wide ? 'lg:max-w-3xl' : 'lg:max-w-md'}`}>
+        <div className="mb-6 flex flex-col items-center text-center lg:hidden" role="img" aria-label="Ivamarg">
+          <LogoMark className="w-20" diamond="#1f1f23" />
           <p className="mt-2 pl-[0.3em] text-lg font-medium tracking-[0.3em] text-slate-900">IVAMARG</p>
         </div>
-        <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
-        <div className="mt-5">{children}</div>
-        <p className="mt-8 text-center text-xs text-slate-400">© Ivamarg, Lda · Luanda</p>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900 lg:text-lg">{title}</h1>
+        <div className="mt-5 lg:mt-3">{children}</div>
       </main>
+      <p className="relative mt-4 text-xs text-white/60">© Ivamarg, Lda · Luanda</p>
     </div>
   );
 }
@@ -51,19 +55,21 @@ export function LoginPage() {
   };
 
   return (
-    <AuthShell title="Entrar na plataforma">
-      <form onSubmit={submit} className="space-y-4">
+    <AuthShell title="Entrar na plataforma" wide>
+      <form onSubmit={submit} className="space-y-4 lg:space-y-2">
         <Alert>{error}</Alert>
-        <Field label="Nome de utilizador">
-          <Input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={username} onChange={(e) => setUsername(e.target.value)} />
-        </Field>
-        <Field label="Palavra-passe">
-          <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
-        </Field>
+        <div className="space-y-4 lg:grid lg:grid-cols-[1fr_1fr_auto] lg:items-end lg:gap-3 lg:space-y-0">
+          <Field label="Nome de utilizador">
+            <Input autoComplete="username" autoCapitalize="none" autoCorrect="off" spellCheck={false} required value={username} onChange={(e) => setUsername(e.target.value)} />
+          </Field>
+          <Field label="Palavra-passe">
+            <Input type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </Field>
+          <Button type="submit" disabled={busy} className="h-11 w-full lg:w-36">{busy ? 'A entrar…' : 'Entrar'}</Button>
+        </div>
         <div className="flex justify-end">
           <Link to="/recuperar-palavra-passe" className="text-sm font-medium text-brand-600 hover:text-brand-700">Esqueceu a palavra-passe?</Link>
         </div>
-        <Button type="submit" disabled={busy} className="h-11 w-full">{busy ? 'A entrar…' : 'Entrar'}</Button>
       </form>
     </AuthShell>
   );
