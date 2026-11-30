@@ -1,52 +1,25 @@
+import loginBg from '../../assets/login-bg.jpg';
 import { LogoMark } from '../../components/Logo';
-import { Briefcase, Factory, Package, Wallet, type LucideIcon } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, Navigate, useLocation, useNavigate, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { Alert, Button, Field, Input } from '../../components/ui';
 import { api } from '../../lib/api';
 
-const FEATURES: [LucideIcon, string][] = [
-  [Factory, 'Produção da fábrica acompanhada lote a lote, com QR'],
-  [Package, 'Stock, compras e consumos sempre actualizados'],
-  [Briefcase, 'Clientes, propostas e encomendas num só sítio'],
-  [Wallet, 'Facturação Vendus, cobranças e comissões'],
-];
-
+/** Ecrã de entrada: imagem da marca em ecrã inteiro, formulário num cartão à frente. */
 function AuthShell({ title, children }: { title: string; children: ReactNode }) {
   return (
-    <div className="flex min-h-screen bg-white">
-      <aside className="relative hidden w-[44%] flex-col justify-between overflow-hidden bg-slate-900 p-12 text-white lg:flex">
-        <div className="absolute -top-24 -right-24 h-96 w-96 rounded-full bg-[#ff0a8c]/25 blur-3xl" aria-hidden />
-        <div className="relative self-center text-center" role="img" aria-label="Ivamarg">
-          <LogoMark className="mx-auto w-56" diamond="#fff" />
-          <p className="mt-4 pl-[0.3em] text-4xl font-medium tracking-[0.3em] text-white">IVAMARG</p>
-          <p className="mt-2 pl-[0.25em] text-[11px] tracking-[0.25em] text-slate-300">INVESTIMENTOS E PARTICIPAÇÕES</p>
+    <div className="relative flex min-h-screen items-center justify-center overflow-hidden bg-slate-950 p-4">
+      <img src={loginBg} alt="" aria-hidden className="absolute inset-0 h-full w-full object-cover object-[75%_50%]" />
+      <div className="absolute inset-0 bg-slate-950/40" aria-hidden />
+      <main className="relative w-full max-w-sm rounded-2xl bg-white/95 p-8 shadow-2xl ring-1 ring-white/20 backdrop-blur">
+        <div className="mb-6 flex flex-col items-center text-center" role="img" aria-label="Ivamarg">
+          <LogoMark className="w-24" diamond="#1f1f23" />
+          <p className="mt-2 pl-[0.3em] text-lg font-medium tracking-[0.3em] text-slate-900">IVAMARG</p>
         </div>
-        <div className="relative max-w-md">
-          <h2 className="text-3xl leading-tight font-semibold tracking-tight">Gestão integrada da Ivamarg</h2>
-          <p className="mt-3 text-slate-400">Construção, fábrica de uniformes, limpeza e jardinagem e furos de água - numa só plataforma.</p>
-          <ul className="mt-10 space-y-4">
-            {FEATURES.map(([Icon, text]) => (
-              <li key={text} className="flex items-center gap-3 text-sm text-slate-300">
-                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/5 ring-1 ring-white/10"><Icon size={18} className="text-blue-400" aria-hidden /></span>
-                {text}
-              </li>
-            ))}
-          </ul>
-        </div>
-        <p className="relative text-xs text-slate-500">© Ivamarg, Lda · Luanda</p>
-      </aside>
-      <main className="relative flex flex-1 items-center justify-center overflow-hidden bg-[#f6f5f7] p-6">
-        <LogoMark className="pointer-events-none absolute top-1/2 left-1/2 w-[min(90%,40rem)] -translate-x-1/2 -translate-y-1/2 opacity-[0.07]" diamond="#1f1f23" />
-        <div className="relative w-full max-w-sm">
-          <div className="mb-8 flex items-center gap-3 lg:hidden">
-            <span className="flex h-10 w-10 items-center justify-center rounded-xl bg-blue-600 font-bold text-white">I</span>
-            <span className="text-lg font-semibold text-slate-900">Ivamarg</span>
-          </div>
-          <h1 className="text-2xl font-semibold tracking-tight text-slate-900">{title}</h1>
-          <div className="mt-6">{children}</div>
-        </div>
+        <h1 className="text-xl font-semibold tracking-tight text-slate-900">{title}</h1>
+        <div className="mt-5">{children}</div>
+        <p className="mt-8 text-center text-xs text-slate-400">© Ivamarg, Lda · Luanda</p>
       </main>
     </div>
   );
