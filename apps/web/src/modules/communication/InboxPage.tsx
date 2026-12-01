@@ -11,13 +11,18 @@ import { startCall } from './calls';
 
 type ConvRow = {
   id: string; channel: Channel; externalId: string; contactName: string | null; clientId: string | null; clientName: string | null; status: keyof typeof CONVERSATION_STATUS;
-  unread: number; lastMessageAt: string; assignee: { id: string; name: string } | null; messages: { body: string | null; direction: string; type: string }[];
+  unread: number; lastMessageAt: string; assignee: { id: string; name: string } | null; account: WaAccount | null; messages: { body: string | null; direction: string; type: string }[];
 };
 type Msg = { id: string; direction: 'IN' | 'OUT' | 'NOTE'; type: string; body: string | null; mediaId: string | null; mediaUrl: string | null; status: string; error: string | null; createdAt: string; userName: string | null };
 type Conv = Omit<ConvRow, 'messages'> & {
   client: { id: string; name: string } | null; messages: Msg[]; sandbox: boolean; callConsentAt: string | null;
   policy: { freeform: boolean; template: boolean; blocked: boolean; closesAt: string | null };
 };
+/** Número WhatsApp de um departamento. */
+export type WaAccount = { id: string; name: string; department: string; displayPhone: string | null; phoneNumberId?: string; active?: boolean };
+/** Números que o utilizador pode usar (administrador: todos). */
+export const useMyWaAccounts = () => useApi<WaAccount[]>('/communication/whatsapp-accounts?mine=1');
+const AccountTag = ({ a }: { a: WaAccount | null }) => (a ? <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[11px] text-slate-600">{a.department}</span> : null);
 type Template = { id: string; name: string; channels: Channel[]; body: string; waTemplateName: string | null; active: boolean };
 
 const CH_TONE: Record<Channel, string> = { WHATSAPP: 'bg-green-100 text-green-800', MESSENGER: 'bg-blue-100 text-blue-800', INSTAGRAM: 'bg-pink-100 text-pink-800', EMAIL: 'bg-slate-100 text-slate-700', SMS: 'bg-amber-100 text-amber-800' };
@@ -27,7 +32,8 @@ const contact = (c: ConvRow) => c.contactName ?? (c.channel === 'WHATSAPP' || c.
 
 export function InboxPage() {
   const [params, setParams] = useSearchParams();
-  const [f, setF] = useState({ channel: '', status: 'OPEN', assigneeId: '', search: '' });
+  const [f, setF] = useState({ channel: '', status: 'OPEN', assigneeId: '', accountId: '', search: '' });
+  const accounts = useMyWaAccounts();
   const list = useApi<Page<ConvRow>>(`/communication/conversations${toQuery({ ...f, pageSize: 50 })}`);
   const selected = params.get('c');
   const users = useUserOptions();
@@ -55,6 +61,12 @@ export function InboxPage() {
               <option value="">Todos</option>
               {Object.entries(CONVERSATION_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
             </Select>
+            {(accounts.data?.length ?? 0) > 1 && (
+              <Select className="col-span-2" value={f.accountId} onChange={set('accountId')}>
+                <option value="">Todos os departamentos</option>
+                {accounts.data!.map((a) => <option key={a.id} value={a.id}>{a.department} · {a.name}</option>)}
+              </Select>
+            )}
             {can('communication.viewAll') && (
               <Select className="col-span-2" value={f.assigneeId} onChange={set('assigneeId')}>
                 <option value="">Todos os responsáveis</option>
@@ -70,7 +82,7 @@ export function InboxPage() {
               <button key={c.id} onClick={() => setParams({ c: c.id })} className={`block w-full px-4 py-3 text-left hover:bg-slate-50 ${selected === c.id ? 'bg-brand-50' : ''}`}>
                 <div className="flex items-center justify-between gap-2">
                   <span className={`truncate text-sm ${c.unread ? 'font-semibold' : 'font-medium'}`}>{c.clientName ?? contact(c)}</span>
-                  <ChannelTag c={c.channel} />
+                  <span className="flex shrink-0 gap-1"><AccountTag a={c.account} /><ChannelTag c={c.channel} /></span>
                 </div>
                 <div className="mt-0.5 flex justify-between gap-2 text-xs text-slate-500">
                   <span className="truncate">{c.messages[0]?.direction === 'OUT' && 'Eu: '}{c.messages[0]?.body ?? '-'}</span>
@@ -135,7 +147,7 @@ export function ConversationView({ id, onBack, onChanged }: { id: string; onBack
         <button className="text-slate-500 lg:hidden" onClick={onBack} aria-label="Voltar">←</button>
         <div className="mr-auto">
           <div className="font-semibold">{c.client ? <Link to={`/clientes/${c.client.id}`} className="hover:underline">{c.client.name}</Link> : contact(c)}</div>
-          <div className="text-xs text-slate-500"><ChannelTag c={c.channel} /> {contact(c)}{c.sandbox && c.channel !== 'EMAIL' && <span className="ml-2 text-amber-700">modo sandbox</span>}</div>
+          <div className="text-xs text-slate-500"><ChannelTag c={c.channel} /> {contact(c)}{c.account && <span className="ml-2">via {c.account.name}{c.account.displayPhone && ` (${c.account.displayPhone})`} · {c.account.department}</span>}{c.sandbox && c.channel !== 'EMAIL' && <span className="ml-2 text-amber-700">modo sandbox</span>}</div>
         </div>
         {c.channel === 'WHATSAPP' && can('communication.create') && (
           <CallControls conv={c} reload={res.reload} onError={setError} />

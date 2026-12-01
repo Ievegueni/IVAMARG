@@ -30,6 +30,7 @@ export const userCreateSchema = z.object({
   roleId: z.string().min(1, 'Perfil obrigatório'),
   password: passwordSchema,
   phone: z.string().trim().optional().nullable().transform((v) => v || null),
+  department: z.string().trim().optional().nullable().transform((v) => v || null),
   extraPermissions: z.array(z.enum(ALL_PERMISSIONS as [string, ...string[]])).optional(),
 });
 export const userUpdateSchema = z.object({
@@ -40,6 +41,7 @@ export const userUpdateSchema = z.object({
   active: z.boolean().optional(),
   password: passwordSchema.optional(),
   phone: z.string().trim().optional().nullable().transform((v) => v || null),
+  department: z.string().trim().optional().nullable().transform((v) => v || null),
   extraPermissions: z.array(z.enum(ALL_PERMISSIONS as [string, ...string[]])).optional(),
 });
 
@@ -365,6 +367,7 @@ export const automationSchema = z.object({
   channel: z.enum(keys(CHANNELS)),
   templateId: z.string().min(1, 'Template obrigatório'),
   recipient: z.enum(keys(AUTOMATION_RECIPIENT)),
+  accountId: z.string().optional().nullable().transform((v) => v || null),
   active: z.boolean().default(true),
 });
 export const sendMessageSchema = z.object({
@@ -378,8 +381,17 @@ export const conversationUpdateSchema = z.object({
   assigneeId: z.string().nullable().optional(),
   clientId: z.string().nullable().optional(),
 });
-export const newConversationSchema = z.object({ clientId: z.string(), channel: z.enum(keys(CHANNELS)), to: z.string().trim().min(3) });
-export const simulateInboundSchema = z.object({ channel: z.enum(['WHATSAPP', 'MESSENGER', 'INSTAGRAM']), from: z.string().trim().min(3), name: z.string().optional(), text: z.string().trim().min(1) });
+export const newConversationSchema = z.object({ clientId: z.string(), channel: z.enum(keys(CHANNELS)), to: z.string().trim().min(3), accountId: z.string().optional().nullable() });
+export const simulateInboundSchema = z.object({ channel: z.enum(['WHATSAPP', 'MESSENGER', 'INSTAGRAM']), from: z.string().trim().min(3), name: z.string().optional(), text: z.string().trim().min(1), accountId: z.string().optional().nullable() });
+/** Número WhatsApp de um departamento. accessToken vazio na edição = mantém o actual. */
+export const whatsappAccountSchema = z.object({
+  name: z.string().trim().min(2, 'Nome obrigatório'),
+  department: z.string().trim().min(1, 'Departamento obrigatório'),
+  phoneNumberId: z.string().trim().regex(/^\d{6,}$/, 'Phone number ID da Meta (só dígitos)'),
+  displayPhone: z.string().trim().optional().nullable().transform((v) => v || null),
+  accessToken: z.string().trim().optional().transform((v) => v || undefined),
+  active: z.boolean().default(true),
+});
 
 // ─── S5: financeiro ───
 export const paymentSchema = z.object({

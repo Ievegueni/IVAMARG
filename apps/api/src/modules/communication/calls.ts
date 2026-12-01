@@ -9,7 +9,8 @@ import { prisma } from '../../lib/prisma';
 import { isEnabled } from '../../lib/settings';
 import { addTimeline } from '../../lib/timeline';
 import type { PublicUser } from '../users/service';
-import { conversationScope, matchOrCreateClient, sandbox } from './service';
+import { accountIdByPhoneNumberId, credsFor, filterByDepartment, findConversation } from './accounts';
+import { conversationScope, matchOrCreateClient, ownerInDepartment, sandbox } from './service';
 
 // Chamadas WhatsApp (Cloud API Calling, WebRTC no browser). Atrás da flag `whatsapp.calls`.
 // Sinalização: a Meta envia o SDP da chamada no webhook; o browser gera a resposta e a API reencaminha-a.
@@ -20,12 +21,12 @@ async function assertEnabled() {
 }
 
 /** Envia acção à Meta, ou simula em sandbox. */
-async function meta(body: Parameters<typeof callAction>[0]) {
+async function meta(body: Parameters<typeof callAction>[0], accountId: string | null) {
   if (await sandbox()) {
     await logged('meta', `call.${body.action}.simulated`, { action: body.action, call_id: body.call_id }, async () => ({ simulated: true }));
     return body.action === 'connect' ? `sim-call-${randomBytes(6).toString('hex')}` : body.call_id;
   }
-  return callAction(body);
+  return callAction(body, await credsFor(accountId));
 }
 
 async function finish(callId: string, status: string, duration?: number, userId?: string | null, result?: string | null) {
@@ -60,16 +61,17 @@ export async function handleCallEvent(ev: Extract<InboundEvent, { kind: 'call' }
   if (ev.event === 'connect' && !existing) {
     // Chamada recebida do cliente: SDP offer para o browser responder.
     const phone = normalizePhone(ev.from);
+    const accountId = await accountIdByPhoneNumberId(ev.phoneNumberId);
     const conv = await prisma.$transaction(async (tx) => {
-      const found = await tx.conversation.findUnique({ where: { channel_externalId: { channel: 'WHATSAPP', externalId: phone } } });
+      const found = await findConversation(tx, { channel: 'WHATSAPP', externalId: phone, accountId });
       if (found?.clientId) return found;
       const { client } = await matchOrCreateClient(tx, 'WHATSAPP', phone);
       return found
         ? tx.conversation.update({ where: { id: found.id }, data: { clientId: client.id } })
-        : tx.conversation.create({ data: { channel: 'WHATSAPP', externalId: phone, clientId: client.id, assigneeId: client.ownerId } });
+        : tx.conversation.create({ data: { channel: 'WHATSAPP', externalId: phone, accountId, clientId: client.id, assigneeId: await ownerInDepartment(client.ownerId, accountId) } });
     });
     const call = await prisma.callLog.create({ data: { conversationId: conv.id, externalId: ev.callId, direction: 'IN', offerSdp: ev.sdp, startedAt: ev.at } });
-    await notify(conv.assigneeId ? [conv.assigneeId] : await usersWithPermission('communication.viewAll'), { title: `Chamada WhatsApp de +${phone}`, link: `/comunicacao?c=${conv.id}&call=${call.id}` });
+    await notify(await filterByDepartment(conv.assigneeId ? [conv.assigneeId] : await usersWithPermission('communication.viewAll'), conv.accountId), { title: `Chamada WhatsApp de +${phone}`, link: `/comunicacao?c=${conv.id}&call=${call.id}` });
     return;
   }
   if (!existing) return;
@@ -102,8 +104,8 @@ export async function acceptCall(ctx: Ctx, u: PublicUser, id: string, answerSdp:
   const call = await getCall(u, id);
   if (call.direction !== 'IN' || call.status !== 'RINGING') throw new AppError(409, 'INVALID_STATE', 'Chamada já atendida ou terminada');
   const session = { sdp_type: 'answer' as const, sdp: answerSdp };
-  await meta({ action: 'pre_accept', call_id: call.externalId!, session });
-  await meta({ action: 'accept', call_id: call.externalId!, session });
+  await meta({ action: 'pre_accept', call_id: call.externalId!, session }, call.conversation.accountId);
+  await meta({ action: 'accept', call_id: call.externalId!, session }, call.conversation.accountId);
   const after = await prisma.callLog.update({ where: { id }, data: { status: 'ACCEPTED', answerSdp, answeredAt: new Date(), userId: u.id } });
   await prisma.conversation.update({ where: { id: call.conversationId }, data: { assigneeId: call.conversation.assigneeId ?? u.id } });
   await audit(ctx, { entity: 'CallLog', entityId: id, action: 'accept' });
@@ -114,7 +116,7 @@ export async function rejectCall(ctx: Ctx, u: PublicUser, id: string) {
   await assertEnabled();
   const call = await getCall(u, id);
   if (call.status !== 'RINGING') throw new AppError(409, 'INVALID_STATE', 'Chamada já não está a tocar');
-  await meta({ action: 'reject', call_id: call.externalId! });
+  await meta({ action: 'reject', call_id: call.externalId! }, call.conversation.accountId);
   await audit(ctx, { entity: 'CallLog', entityId: id, action: 'reject' });
   return finish(id, 'REJECTED', 0, u.id);
 }
@@ -122,7 +124,7 @@ export async function rejectCall(ctx: Ctx, u: PublicUser, id: string) {
 export async function endCall(ctx: Ctx, u: PublicUser, id: string, result?: string | null) {
   const call = await getCall(u, id);
   if (call.endedAt) return call;
-  if (call.externalId) await meta({ action: 'terminate', call_id: call.externalId }).catch(() => undefined);
+  if (call.externalId) await meta({ action: 'terminate', call_id: call.externalId }, call.conversation.accountId).catch(() => undefined);
   await audit(ctx, { entity: 'CallLog', entityId: id, action: 'terminate' });
   return finish(id, 'ENDED', undefined, u.id, result);
 }
@@ -134,7 +136,7 @@ export async function startCall(ctx: Ctx, u: PublicUser, conversationId: string,
   if (!conv) throw notFound('Conversa');
   if (conv.channel !== 'WHATSAPP') throw new AppError(400, 'NOT_WHATSAPP', 'Chamadas só por WhatsApp');
   if (!conv.callConsentAt) throw new AppError(409, 'NO_CONSENT', 'O cliente ainda não autorizou chamadas da empresa');
-  const externalId = await meta({ action: 'connect', to: conv.externalId, session: { sdp_type: 'offer', sdp: offerSdp } });
+  const externalId = await meta({ action: 'connect', to: conv.externalId, session: { sdp_type: 'offer', sdp: offerSdp } }, conv.accountId);
   const call = await prisma.callLog.create({ data: { conversationId, externalId, direction: 'OUT', offerSdp, userId: u.id } });
   await audit(ctx, { entity: 'CallLog', entityId: call.id, action: 'connect' });
   // Sandbox: o "cliente" atende logo (sem áudio) para testar o fluxo e o registo.

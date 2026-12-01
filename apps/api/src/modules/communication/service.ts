@@ -16,21 +16,33 @@ import { getSetting, isEnabled } from '../../lib/settings';
 import { signedUrl } from '../../lib/storage';
 import { addTimeline } from '../../lib/timeline';
 import type { PublicUser } from '../users/service';
+import { accountIdByPhoneNumberId, credsFor, departmentScope, filterByDepartment, findConversation } from './accounts';
 
 const channelEnabled = async (c: Channel) => (CHANNEL_FLAG[c] ? isEnabled(CHANNEL_FLAG[c]!) : true);
 export const sandbox = () => getSetting('comms.sandbox', true);
 
 // ─── Acesso ───
-/** Sem communication.viewAll: conversas atribuídas a mim ou de clientes da minha carteira. */
+/**
+ * Sem communication.viewAll: conversas atribuídas a mim ou de clientes da minha carteira.
+ * Sempre (excepto administradores): WhatsApp só dos números do meu departamento.
+ */
 export async function conversationScope(u: PublicUser): Promise<Prisma.ConversationWhereInput> {
-  if (seesAll(u, 'communication')) return {};
+  const dept = departmentScope(u);
+  if (seesAll(u, 'communication')) return dept;
   const mine = (await prisma.client.findMany({ where: { ownerId: u.id }, select: { id: true } })).map((c) => c.id);
-  return { OR: [{ assigneeId: u.id }, { clientId: { in: mine } }] };
+  return { AND: [dept, { OR: [{ assigneeId: u.id }, { clientId: { in: mine } }] }] };
 }
 
-export async function listConversations(u: PublicUser, q: ListQuery & { channel?: string; status?: string; assigneeId?: string; clientId?: string }) {
+/** Responsável de uma conversa nova: o comercial do cliente, se for do departamento do número. */
+export async function ownerInDepartment(ownerId: string | null, accountId: string | null) {
+  return ownerId ? ((await filterByDepartment([ownerId], accountId))[0] ?? null) : null;
+}
+
+const accountSelect = { select: { id: true, name: true, department: true, displayPhone: true } };
+
+export async function listConversations(u: PublicUser, q: ListQuery & { channel?: string; status?: string; assigneeId?: string; clientId?: string; accountId?: string }) {
   const where: Prisma.ConversationWhereInput = {
-    ...(await conversationScope(u)),
+    AND: [await conversationScope(u), ...(q.accountId ? [{ accountId: q.accountId === 'none' ? null : q.accountId }] : [])],
     ...(q.channel && { channel: q.channel as never }),
     ...(q.status && { status: q.status as never }),
     ...(q.assigneeId === 'none' ? { assigneeId: null } : q.assigneeId && { assigneeId: q.assigneeId }),
@@ -40,7 +52,7 @@ export async function listConversations(u: PublicUser, q: ListQuery & { channel?
   const [items, total] = await Promise.all([
     prisma.conversation.findMany({
       where,
-      include: { assignee: { select: { id: true, name: true } }, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { body: true, direction: true, type: true } } },
+      include: { assignee: { select: { id: true, name: true } }, account: accountSelect, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { body: true, direction: true, type: true } } },
       ...pageArgs(q, ['lastMessageAt'], { lastMessageAt: 'desc' }),
     }),
     prisma.conversation.count({ where }),
@@ -52,7 +64,7 @@ export async function listConversations(u: PublicUser, q: ListQuery & { channel?
 export async function getConversation(u: PublicUser, id: string) {
   const c = await prisma.conversation.findFirst({
     where: { id, ...(await conversationScope(u)) },
-    include: { assignee: { select: { id: true, name: true } }, messages: { orderBy: { createdAt: 'asc' }, take: 500 } },
+    include: { assignee: { select: { id: true, name: true } }, account: accountSelect, messages: { orderBy: { createdAt: 'asc' }, take: 500 } },
   });
   if (!c) throw notFound('Conversa');
   if (c.unread) await prisma.conversation.update({ where: { id }, data: { unread: 0 } });
@@ -108,15 +120,16 @@ export async function processInbound(payload: unknown) {
     }
     if (await prisma.message.findUnique({ where: { externalId: ev.externalId } })) continue; // webhook repetido
     const externalId = ev.channel === 'WHATSAPP' ? normalizePhone(ev.from) : ev.from;
+    const accountId = ev.channel === 'WHATSAPP' ? await accountIdByPhoneNumberId(ev.phoneNumberId) : null;
     const result = await prisma.$transaction(async (tx) => {
-      let conv = await tx.conversation.findUnique({ where: { channel_externalId: { channel: ev.channel, externalId } } });
+      let conv = await findConversation(tx, { channel: ev.channel, externalId, accountId });
       let leadCreated = false;
       if (!conv || !conv.clientId) {
         const m = await matchOrCreateClient(tx, ev.channel, ev.from, ev.name);
         leadCreated = m.created;
         conv = conv
           ? await tx.conversation.update({ where: { id: conv.id }, data: { clientId: m.client.id } })
-          : await tx.conversation.create({ data: { channel: ev.channel, externalId, contactName: ev.name, clientId: m.client.id, assigneeId: m.client.ownerId } });
+          : await tx.conversation.create({ data: { channel: ev.channel, externalId, accountId, contactName: ev.name, clientId: m.client.id, assigneeId: await ownerInDepartment(m.client.ownerId, accountId) } });
       }
       const msg = await tx.message.create({
         data: { conversationId: conv.id, direction: 'IN', type: ev.type, body: ev.text, mediaId: ev.mediaId, externalId: ev.externalId, status: 'RECEIVED', createdAt: ev.at },
@@ -137,7 +150,8 @@ export async function processInbound(payload: unknown) {
       return { conv: updated, msg, leadCreated };
     });
     stored++;
-    const to = result.conv.assigneeId ? [result.conv.assigneeId] : await usersWithPermission('communication.viewAll');
+    const assignee = result.conv.assigneeId ? await filterByDepartment([result.conv.assigneeId], result.conv.accountId) : [];
+    const to = assignee.length ? assignee : await filterByDepartment(await usersWithPermission('communication.viewAll'), result.conv.accountId);
     await notify(to, {
       title: `${CHANNELS[ev.channel]}: ${ev.name ?? ev.from}${result.leadCreated ? ' (novo lead)' : ''}`,
       body: ev.text?.slice(0, 140) ?? 'Nova mensagem',
@@ -228,7 +242,7 @@ export async function deliverMessage(messageId: string, attempt: number, maxAtte
           ? { template: { name: t.waTemplateName, language: t.waLanguage, params: templateVariables(t.body).map((k) => String((m.templateVars as Record<string, string> | null)?.[k] ?? '')) } }
           : { text: m.body ?? undefined, ...(m.mediaUrl && { media: { type: m.type === 'IMAGE' ? 'image' : 'document', link: m.mediaUrl } }) };
       externalId =
-        c.channel === 'WHATSAPP' ? await sendWhatsApp(c.externalId, out)
+        c.channel === 'WHATSAPP' ? await sendWhatsApp(c.externalId, out, await credsFor(c.accountId))
         : c.channel === 'SMS' ? String((await sendSms(c.externalId, m.body ?? ''))?.id ?? '') || undefined
         : await sendPageMessage(c.externalId, out);
     }

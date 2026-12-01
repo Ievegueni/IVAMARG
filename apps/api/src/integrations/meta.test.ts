@@ -20,13 +20,14 @@ describe('parseWebhook', () => {
     const ev = parseWebhook({
       object: 'whatsapp_business_account',
       entry: [{ changes: [{ value: {
+        metadata: { phone_number_id: '1234567890' },
         contacts: [{ wa_id: '244923000111', profile: { name: 'Ana' } }],
         messages: [{ from: '244923000111', id: 'wamid.1', timestamp: '1794300000', type: 'text', text: { body: 'Olá' } }],
         statuses: [{ id: 'wamid.0', status: 'read' }],
       } }] }],
     });
     expect(ev).toEqual([
-      { kind: 'message', channel: 'WHATSAPP', from: '244923000111', name: 'Ana', externalId: 'wamid.1', at: new Date(1794300000000), type: 'TEXT', text: 'Olá', mediaId: undefined },
+      { kind: 'message', channel: 'WHATSAPP', from: '244923000111', name: 'Ana', externalId: 'wamid.1', at: new Date(1794300000000), type: 'TEXT', text: 'Olá', mediaId: undefined, phoneNumberId: '1234567890' },
       { kind: 'status', externalId: 'wamid.0', status: 'READ', error: undefined },
     ]);
   });

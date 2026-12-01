@@ -41,7 +41,7 @@ export function UsersPage() {
               <Td className="font-medium">{u.name}</Td>
               <Td className="font-mono text-sm">{u.username}</Td>
               <Td>{u.email}</Td>
-              <Td>{u.role.name}</Td>
+              <Td>{u.role.name}{(u as User & { department?: string | null }).department && <span className="block text-xs text-slate-500">{(u as User & { department?: string | null }).department}</span>}</Td>
               <Td>{u.active ? <Badge tone="green">Activo</Badge> : <Badge>Inactivo</Badge>}</Td>
               <Td className="whitespace-nowrap text-slate-500">{u.lastLoginAt ? formatDateTime(u.lastLoginAt) : '-'}</Td>
               <Td className="space-x-3 text-right whitespace-nowrap">
@@ -74,7 +74,8 @@ export function UsersPage() {
 }
 
 function UserForm({ user, roles, onClose, onSaved }: { user: User | null; roles: Role[]; onClose: () => void; onSaved: () => void }) {
-  const [form, setForm] = useState({ name: user?.name ?? '', username: user?.username ?? '', email: user?.email ?? '', roleId: user?.role.id ?? '', password: '', phone: (user as User & { phone?: string | null })?.phone ?? '' });
+  const [form, setForm] = useState({ name: user?.name ?? '', username: user?.username ?? '', email: user?.email ?? '', roleId: user?.role.id ?? '', password: '', phone: (user as User & { phone?: string | null })?.phone ?? '', department: (user as User & { department?: string | null })?.department ?? '' });
+  const departments = useApi<string[]>('/communication/departments');
   const [extra, setExtra] = useState<string[]>((user as User & { extraPermissions?: string[] })?.extraPermissions ?? []);
   const [showExtra, setShowExtra] = useState(extra.length > 0);
   const { user: me } = useAuth();
@@ -103,6 +104,10 @@ function UserForm({ user, roles, onClose, onSaved }: { user: User | null; roles:
         <Field label="Nome de utilizador (para entrar)"><Input required autoCapitalize="none" autoCorrect="off" spellCheck={false} minLength={3} maxLength={30} pattern="[A-Za-z0-9._\-]+" title="Só letras, números, ponto, hífen e sublinhado" placeholder="ex.: joao.silva" value={form.username} onChange={set('username')} /></Field>
         <Field label="Email"><Input type="email" required value={form.email} onChange={set('email')} /></Field>
         <Field label="Telemóvel (alertas WhatsApp/SMS)"><Input value={form.phone} onChange={set('phone')} placeholder="923 456 789" /></Field>
+        <Field label="Departamento (só vê o WhatsApp deste departamento)">
+          <Input list="user-departments" value={form.department} onChange={set('department')} placeholder="ex.: Loja Unimarg" />
+          <datalist id="user-departments">{departments.data?.map((d) => <option key={d} value={d} />)}</datalist>
+        </Field>
         <Field label="Perfil">
           <Select required value={form.roleId} onChange={set('roleId')}>
             <option value="">- Seleccionar -</option>

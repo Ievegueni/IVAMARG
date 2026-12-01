@@ -6,7 +6,7 @@ import { queue } from './queues';
 
 type EmailJob = { channel: 'email'; to: string; subject: string; html: string };
 type MessageJob = { channel: 'message'; messageId: string };
-type DirectJob = { channel: 'direct'; via: 'WHATSAPP' | 'SMS'; to: string; text: string; waTemplate?: string | null; waLanguage?: string; params?: string[] };
+type DirectJob = { channel: 'direct'; via: 'WHATSAPP' | 'SMS'; to: string; text: string; waTemplate?: string | null; waLanguage?: string; params?: string[]; accountId?: string | null };
 
 export const sendEmail = (to: string, subject: string, html: string) =>
   queue('outbound').add('email', { channel: 'email', to, subject, html } satisfies EmailJob);

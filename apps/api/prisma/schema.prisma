@@ -43,6 +43,8 @@ model User {
   notifyEmail      Boolean        @default(true) // preferência: notificações também por email
   tasksAssigned    Task[]         @relation("TaskAssignee")
   phone            String? // para alertas por WhatsApp/SMS
+  /// Departamento (o mesmo texto da ficha de RH): só vê as conversas WhatsApp dos números deste departamento.
+  department       String?
   /// Permissões concedidas a este utilizador além das do perfil (grupo).
   extraPermissions String[]       @default([])
   conversations    Conversation[] @relation("ConversationAssignee")
@@ -1172,10 +1174,14 @@ model Conversation {
   calls         CallLog[]
   unread        Int                @default(0)
   messages      Message[]
+  /// Número WhatsApp (departamento) da conversa; null = canais sem departamento ou número do .env.
+  accountId     String?
+  account       WhatsAppAccount?   @relation(fields: [accountId], references: [id])
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
 
-  @@unique([channel, externalId])
+  /// Índice criado com NULLS NOT DISTINCT na migração (accountId null conta como valor).
+  @@unique([channel, externalId, accountId])
   @@index([clientId])
   @@index([status, lastMessageAt])
 }
@@ -1228,9 +1234,27 @@ model Automation {
   templateId String
   template   MessageTemplate @relation(fields: [templateId], references: [id])
   recipient  String // CLIENT, ASSIGNEE, DIRECTION
+  /// Número WhatsApp por onde sai (canal WHATSAPP).
+  accountId  String?
+  account    WhatsAppAccount? @relation(fields: [accountId], references: [id])
   active     Boolean         @default(true)
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
+}
+
+/// Número WhatsApp Business (Cloud API) de um departamento. O token nunca sai pela API.
+model WhatsAppAccount {
+  id            String         @id @default(cuid())
+  name          String
+  department    String
+  phoneNumberId String         @unique
+  displayPhone  String?
+  accessToken   String
+  active        Boolean        @default(true)
+  conversations Conversation[]
+  automations   Automation[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 }
 
 // ─── Financeiro ────────────────────────────────────────────────────

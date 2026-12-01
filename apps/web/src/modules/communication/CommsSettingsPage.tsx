@@ -5,20 +5,81 @@ import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Ta
 import { api } from '../../lib/api';
 import { errMsg } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
+import type { WaAccount } from './InboxPage';
 
 type Template = { id: string; name: string; channels: Channel[]; subject: string | null; body: string; waTemplateName: string | null; waLanguage: string; active: boolean };
-type Automation = { id: string; name: string; trigger: keyof typeof AUTOMATION_TRIGGERS; channel: Channel; templateId: string; recipient: keyof typeof AUTOMATION_RECIPIENT; active: boolean; template: { name: string } };
+type Automation = { id: string; name: string; trigger: keyof typeof AUTOMATION_TRIGGERS; channel: Channel; templateId: string; recipient: keyof typeof AUTOMATION_RECIPIENT; accountId: string | null; account: { name: string; department: string } | null; active: boolean; template: { name: string } };
 
 export function CommsSettingsPage() {
-  const [tab, setTab] = useState<'templates' | 'automations' | 'sandbox'>('templates');
+  const [tab, setTab] = useState<'numbers' | 'templates' | 'automations' | 'sandbox'>('numbers');
   return (
     <>
-      <PageHeader title="Comunicação - modelos e automações" />
-      <Tabs value={tab} onChange={setTab} tabs={[['templates', 'Modelos de mensagem'], ['automations', 'Automações'], ['sandbox', 'Simulador (sandbox)']]} />
+      <PageHeader title="Comunicação - números, modelos e automações" />
+      <Tabs value={tab} onChange={setTab} tabs={[['numbers', 'Números WhatsApp'], ['templates', 'Modelos de mensagem'], ['automations', 'Automações'], ['sandbox', 'Simulador (sandbox)']]} />
+      {tab === 'numbers' && <Numbers />}
       {tab === 'templates' && <Templates />}
       {tab === 'automations' && <Automations />}
       {tab === 'sandbox' && <Simulator />}
     </>
+  );
+}
+
+/** Um número WhatsApp Business (Cloud API) por departamento. */
+function Numbers() {
+  const { can } = useAuth();
+  const list = useApi<WaAccount[]>('/communication/whatsapp-accounts');
+  const [editing, setEditing] = useState<WaAccount | 'new' | null>(null);
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-4 p-4">
+        <p className="text-sm text-slate-500">Cada departamento tem o seu número. As conversas de um número só são vistas pelos administradores e pelos utilizadores desse departamento (Utilizadores → Departamento). Webhook da Meta: <code className="rounded bg-slate-100 px-1 text-xs">/api/webhooks/meta</code>, o mesmo para todos os números.</p>
+        {can('backoffice.edit') && <Button className="shrink-0" onClick={() => setEditing('new')}>Novo número</Button>}
+      </div>
+      <Table head={['Departamento', 'Nome', 'Telefone', 'Phone number ID', 'Estado', '']} empty={list.data?.length === 0}>
+        {list.data?.map((a) => (
+          <tr key={a.id}>
+            <Td className="font-medium">{a.department}</Td><Td>{a.name}</Td><Td>{a.displayPhone ?? '-'}</Td><Td className="font-mono text-xs">{a.phoneNumberId}</Td>
+            <Td>{a.active ? <Badge tone="green">Activo</Badge> : <Badge>Inactivo</Badge>}</Td>
+            <Td>{can('backoffice.edit') && <Button variant="secondary" onClick={() => setEditing(a)}>Editar</Button>}</Td>
+          </tr>
+        ))}
+      </Table>
+      {editing && <NumberForm a={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+    </Card>
+  );
+}
+
+function NumberForm({ a, onClose, onSaved }: { a: WaAccount | null; onClose: () => void; onSaved: () => void }) {
+  const departments = useApi<string[]>('/communication/departments');
+  const [f, setF] = useState({ name: a?.name ?? '', department: a?.department ?? '', phoneNumberId: a?.phoneNumberId ?? '', displayPhone: a?.displayPhone ?? '', accessToken: '', active: a?.active ?? true });
+  const [error, setError] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api(a ? `/communication/whatsapp-accounts/${a.id}` : '/communication/whatsapp-accounts', { method: a ? 'PATCH' : 'POST', body: f });
+      onSaved();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+  return (
+    <Modal open title={a ? `Número WhatsApp - ${a.name}` : 'Novo número WhatsApp'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Departamento">
+            <Input required list="wa-departments" value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })} />
+            <datalist id="wa-departments">{departments.data?.map((d) => <option key={d} value={d} />)}</datalist>
+          </Field>
+          <Field label="Nome"><Input required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} placeholder="ex.: Loja Unimarg" /></Field>
+          <Field label="Telefone (para mostrar)"><Input value={f.displayPhone} onChange={(e) => setF({ ...f, displayPhone: e.target.value })} placeholder="+244 9xx xxx xxx" /></Field>
+          <Field label="Phone number ID (Meta)"><Input required inputMode="numeric" value={f.phoneNumberId} onChange={(e) => setF({ ...f, phoneNumberId: e.target.value })} /></Field>
+        </div>
+        <Field label={a ? 'Token de acesso (deixe vazio para manter o actual)' : 'Token de acesso (permanente, do utilizador de sistema)'}><Input type="password" autoComplete="off" required={!a} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} /></Field>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activo</label>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
+      </form>
+    </Modal>
   );
 }
 
@@ -92,7 +153,8 @@ function Automations() {
   const { can } = useAuth();
   const list = useApi<Automation[]>('/communication/automations');
   const templates = useApi<Template[]>('/communication/templates');
-  const [f, setF] = useState({ name: '', trigger: 'ORDER_READY', channel: 'WHATSAPP', templateId: '', recipient: 'CLIENT' });
+  const accounts = useApi<WaAccount[]>('/communication/whatsapp-accounts?mine=1');
+  const [f, setF] = useState({ name: '', trigger: 'ORDER_READY', channel: 'WHATSAPP', templateId: '', recipient: 'CLIENT', accountId: '' });
   const [error, setError] = useState('');
   const editable = can('backoffice.edit');
   const save = async (path: string, method: 'POST' | 'PATCH', body: object) => {
@@ -116,13 +178,16 @@ function Automations() {
           <Field label="Canal"><Select value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })}>{['WHATSAPP', 'SMS', 'EMAIL'].map((k) => <option key={k} value={k}>{CHANNELS[k as Channel]}</option>)}</Select></Field>
           <Field label="Modelo"><Select required value={f.templateId} onChange={(e) => setF({ ...f, templateId: e.target.value })}><option value="">-</option>{templates.data?.filter((t) => t.channels.includes(f.channel as Channel)).map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</Select></Field>
           <Field label="Para"><Select value={f.recipient} onChange={(e) => setF({ ...f, recipient: e.target.value })}>{Object.entries(AUTOMATION_RECIPIENT).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+          {f.channel === 'WHATSAPP' && (accounts.data?.length ?? 0) > 0 && (
+            <Field label="Número (departamento)"><Select required value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}><option value="">-</option>{accounts.data!.map((a) => <option key={a.id} value={a.id}>{a.department} · {a.name}</option>)}</Select></Field>
+          )}
           <Button type="submit">Adicionar</Button>
         </form>
       )}
       <Table head={['Automação', 'Quando', 'Canal', 'Modelo', 'Para', 'Estado']} empty={list.data?.length === 0}>
         {list.data?.map((a) => (
           <tr key={a.id}>
-            <Td className="font-medium">{a.name}</Td><Td>{AUTOMATION_TRIGGERS[a.trigger]}</Td><Td>{CHANNELS[a.channel]}</Td><Td>{a.template.name}</Td><Td>{AUTOMATION_RECIPIENT[a.recipient]}</Td>
+            <Td className="font-medium">{a.name}</Td><Td>{AUTOMATION_TRIGGERS[a.trigger]}</Td><Td>{CHANNELS[a.channel]}{a.account && <span className="block text-xs text-slate-500">{a.account.department} · {a.account.name}</span>}</Td><Td>{a.template.name}</Td><Td>{AUTOMATION_RECIPIENT[a.recipient]}</Td>
             <Td>{editable ? <button onClick={() => save(`/communication/automations/${a.id}`, 'PATCH', { active: !a.active })}>{a.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}</button> : a.active ? 'Activa' : 'Inactiva'}</Td>
           </tr>
         ))}
@@ -134,7 +199,8 @@ function Automations() {
 
 /** Simula mensagens recebidas (mesmo processamento que o webhook Meta) enquanto as contas não estão aprovadas. */
 function Simulator() {
-  const [f, setF] = useState({ channel: 'WHATSAPP', from: '', name: '', text: '' });
+  const accounts = useApi<WaAccount[]>('/communication/whatsapp-accounts?mine=1');
+  const [f, setF] = useState({ channel: 'WHATSAPP', from: '', name: '', text: '', accountId: '' });
   const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -155,6 +221,9 @@ function Simulator() {
           <Field label="Canal"><Select value={f.channel} onChange={(e) => setF({ ...f, channel: e.target.value })}>{['WHATSAPP', 'MESSENGER', 'INSTAGRAM'].map((k) => <option key={k} value={k}>{CHANNELS[k as Channel]}</option>)}</Select></Field>
           <Field label={f.channel === 'WHATSAPP' ? 'Telefone' : 'ID do remetente'}><Input required value={f.from} onChange={(e) => setF({ ...f, from: e.target.value })} placeholder={f.channel === 'WHATSAPP' ? '923 456 789' : 'psid-123'} /></Field>
         </div>
+        {f.channel === 'WHATSAPP' && (accounts.data?.length ?? 0) > 0 && (
+          <Field label="Recebida no número"><Select value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}><option value="">Número do .env (sem departamento)</option>{accounts.data!.map((a) => <option key={a.id} value={a.id}>{a.department} · {a.name}</option>)}</Select></Field>
+        )}
         <Field label="Nome (perfil)"><Input value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Mensagem"><Textarea required value={f.text} onChange={(e) => setF({ ...f, text: e.target.value })} /></Field>
         <div className="flex flex-wrap gap-2">

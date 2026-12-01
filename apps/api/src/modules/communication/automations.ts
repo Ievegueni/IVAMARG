@@ -8,7 +8,8 @@ import { queue } from '../../jobs/queues';
 import { usersWithPermission } from '../../lib/notify';
 import { prisma } from '../../lib/prisma';
 import { getSetting, isEnabled } from '../../lib/settings';
-import { sandbox } from './service';
+import { credsFor, findOrCreateConversation } from './accounts';
+import { ownerInDepartment, sandbox } from './service';
 
 type Ctx = { clientId?: string | null; assigneeIds: string[]; vars: Record<string, string> };
 
@@ -66,11 +67,13 @@ export async function processAutomation(job: Job<Record<string, string>>) {
       const to = channel === 'EMAIL' ? client?.email : channel === 'WHATSAPP' || channel === 'SMS' ? client?.phones[0] : null;
       if (!to) continue; // Messenger/Instagram não permitem iniciar conversa
       const externalId = channel === 'EMAIL' ? to.toLowerCase() : normalizePhone(to);
-      const conv = await prisma.conversation.upsert({
-        where: { channel_externalId: { channel, externalId } },
-        create: { channel, externalId, contactName: client!.name, clientId: client!.id, assigneeId: client!.ownerId },
-        update: { lastMessageAt: new Date() },
-      });
+      const accountId = channel === 'WHATSAPP' ? a.accountId : null;
+      const conv = await findOrCreateConversation(
+        prisma,
+        { channel, externalId, accountId },
+        { contactName: client!.name, clientId: client!.id, assigneeId: await ownerInDepartment(client!.ownerId, accountId) },
+        { lastMessageAt: new Date() },
+      );
       const m = await prisma.message.create({
         data: { conversationId: conv.id, direction: 'OUT', type: 'TEMPLATE', body: renderTemplate(a.template.body, vars), templateId: a.templateId, templateVars: vars, status: 'QUEUED' },
       });
@@ -82,7 +85,7 @@ export async function processAutomation(job: Job<Record<string, string>>) {
       for (const u of users) {
         const text = renderTemplate(a.template.body, vars);
         if (channel === 'EMAIL') await sendEmail(u.email, renderTemplate(a.template.subject ?? a.name, vars), `<p>${text}</p>`);
-        else if (u.phone) await queue('outbound').add('direct', { channel: 'direct', via: channel, to: normalizePhone(u.phone), text, waTemplate: a.template.waTemplateName, waLanguage: a.template.waLanguage, params: templateVariables(a.template.body).map((k) => vars[k] ?? '') });
+        else if (u.phone) await queue('outbound').add('direct', { channel: 'direct', via: channel, to: normalizePhone(u.phone), text, accountId: a.accountId, waTemplate: a.template.waTemplateName, waLanguage: a.template.waLanguage, params: templateVariables(a.template.body).map((k) => vars[k] ?? '') });
         else continue;
         sent++;
       }
@@ -92,12 +95,12 @@ export async function processAutomation(job: Job<Record<string, string>>) {
 }
 
 /** Envio directo a um utilizador (alertas internos por WhatsApp/SMS), fora das conversas. */
-export async function deliverDirect(d: { via: Channel; to: string; text: string; waTemplate?: string | null; waLanguage?: string; params?: string[] }) {
+export async function deliverDirect(d: { via: Channel; to: string; text: string; waTemplate?: string | null; waLanguage?: string; params?: string[]; accountId?: string | null }) {
   if (await sandbox()) return logged(d.via === 'SMS' ? 'futurix' : 'meta', 'direct.simulated', d, async () => ({ simulated: true }));
   if (d.via === 'SMS') return sendSms(d.to, d.text);
   if (d.via === 'WHATSAPP') {
     // Utilizador interno sem conversa aberta: fora da janela, só com template aprovado.
     if (!d.waTemplate) throw new Error('Alerta WhatsApp requer template aprovado (nome do template Meta)');
-    return sendWhatsApp(d.to, { template: { name: d.waTemplate, language: d.waLanguage ?? 'pt_PT', params: d.params ?? [] } });
+    return sendWhatsApp(d.to, { template: { name: d.waTemplate, language: d.waLanguage ?? 'pt_PT', params: d.params ?? [] } }, await credsFor(d.accountId));
   }
 }

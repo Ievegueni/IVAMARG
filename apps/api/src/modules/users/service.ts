@@ -13,6 +13,7 @@ export const publicUser = (u: User & { role: Role }) => ({
   username: u.username,
   email: u.email,
   phone: u.phone,
+  department: u.department,
   active: u.active,
   lastLoginAt: u.lastLoginAt,
   createdAt: u.createdAt,
@@ -43,7 +44,7 @@ export async function listUsers(q: ListQuery) {
   return pageResult(items.map(publicUser), total, q);
 }
 
-export async function createUser(ctx: Ctx, data: { name: string; username: string; email: string; roleId: string; password: string; phone?: string | null; extraPermissions?: string[] }) {
+export async function createUser(ctx: Ctx, data: { name: string; username: string; email: string; roleId: string; password: string; phone?: string | null; department?: string | null; extraPermissions?: string[] }) {
   await assertSeatAvailable();
   return prisma.$transaction(async (tx) => {
     const user = await tx.user.create({
@@ -53,6 +54,7 @@ export async function createUser(ctx: Ctx, data: { name: string; username: strin
         email: data.email,
         roleId: data.roleId,
         phone: data.phone,
+        department: data.department,
         extraPermissions: data.extraPermissions ?? [],
         passwordHash: await bcrypt.hash(data.password, 10),
         createdById: ctx.userId,
@@ -67,7 +69,7 @@ export async function createUser(ctx: Ctx, data: { name: string; username: strin
 export async function updateUser(
   ctx: Ctx,
   id: string,
-  data: { name?: string; username?: string; email?: string; roleId?: string; active?: boolean; password?: string; phone?: string | null; extraPermissions?: string[] },
+  data: { name?: string; username?: string; email?: string; roleId?: string; active?: boolean; password?: string; phone?: string | null; department?: string | null; extraPermissions?: string[] },
 ) {
   const before = await prisma.user.findUnique({ where: { id }, include: { role: true } });
   if (!before) throw notFound('Utilizador');
