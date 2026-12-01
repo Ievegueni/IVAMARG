@@ -553,7 +553,7 @@ export const salaryLoanSchema = z.object({
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:MM)');
 export const shiftsSchema = z.array(z.object({ code: z.string().trim().min(1).max(20), name: z.string().trim().min(1, 'Nome do turno obrigatório'), start: hm, end: hm }))
   .refine((l) => new Set(l.map((s) => s.code)).size === l.length, 'Códigos de turno repetidos');
-export const payslipUpdateSchema = z.object({ bonus: kzInt.optional(), otherDeductions: kzInt.optional(), notes: optText });
+export const payslipUpdateSchema = z.object({ bonus: kzInt.optional(), otherDeductions: kzInt.optional(), thirteenthPercent: z.number().min(0).max(100).optional(), notes: optText });
 const pct = z.number().min(0).max(100);
 export const payrollRulesSchema = z.object({
   workingDays: z.number().int().min(1).max(31),

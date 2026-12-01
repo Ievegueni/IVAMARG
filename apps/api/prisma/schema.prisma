@@ -1557,7 +1557,7 @@ model PayrollRun {
   id                String    @id @default(cuid())
   period            String    @unique // AAAA-MM
   status            String    @default("DRAFT")
-  thirteenthPercent Float     @default(0) // % do salário base pago como 13.º mês nesta folha
+  thirteenthPercent Float     @default(0) // obsoleto: o 13.º passou a ser por recibo (Payslip.thirteenthPercent)
   rules             Json // regras usadas no cálculo (INSS, IRT...) para o recibo ser reproduzível
   approvedById      String?
   approvedAt        DateTime?
@@ -1580,6 +1580,7 @@ model Payslip {
   otherAllowances    Int
   headAllowance      Int             @default(0)
   thirteenth         Int             @default(0) // 13.º mês
+  thirteenthPercent  Float           @default(0) // % do salário base pago como 13.º a este trabalhador
   overtimeHours      Float           @default(0)
   overtimePay        Int             @default(0)
   absences           Int             @default(0)

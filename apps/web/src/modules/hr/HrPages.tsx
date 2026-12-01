@@ -19,7 +19,7 @@ type Employee = {
 };
 type Leave = { id: string; type: keyof typeof LEAVE_TYPES; startDate: string; endDate: string; days: number; status: keyof typeof LEAVE_STATUS; reason: string | null; comment: string | null; attachmentName: string | null; employee?: { id: string; number: string; name: string } };
 type Slip = {
-  id: string; employeeId: string; baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; headAllowance: number; thirteenth: number; overtimeHours: number; overtimePay: number;
+  id: string; employeeId: string; baseSalary: number; mealAllowance: number; transportAllowance: number; otherAllowances: number; headAllowance: number; thirteenth: number; thirteenthPercent: number; overtimeHours: number; overtimePay: number;
   absences: number; absenceDeduction: number; piecePay: number; bonus: number; otherDeductions: number; loanDeduction: number; gross: number; inssEmployee: number; inssEmployer: number; irt: number; net: number; notes: string | null;
   paid: number; payments?: { id: string; amount: number; method: keyof typeof PAYMENT_METHODS; paidAt: string; reference: string | null; cancelledAt: string | null }[];
   employee: { id: string; number: string; name: string; position: string; department?: string | null };
@@ -674,13 +674,12 @@ export function PayrollList() {
 export function PayrollDetail() {
   const { id } = useParams() as { id: string };
   const { can } = useAuth();
-  const res = useApi<{ id: string; period: string; status: keyof typeof PAYROLL_STATUS; thirteenthPercent: number; payslips: Slip[]; totals: Totals }>(`/hr/payroll/${id}`);
+  const res = useApi<{ id: string; period: string; status: keyof typeof PAYROLL_STATUS; payslips: Slip[]; totals: Totals }>(`/hr/payroll/${id}`);
   const { error, act } = useAction(res.reload);
   const [editing, setEditing] = useState<Slip | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [paying, setPaying] = useState(false);
   const [history, setHistory] = useState<Slip | null>(null);
-  const [pct13, setPct13] = useState<number | null>(null);
   const [sent, setSent] = useState('');
   const r = res.data;
   if (res.error) return <Alert>{res.error}</Alert>;
@@ -709,13 +708,6 @@ export function PayrollDetail() {
         </div>
       } />
       <div className="mb-4"><Alert tone={sent && !error ? 'success' : undefined}>{error || sent}</Alert></div>
-      {can('hr.edit') && draft && (
-        <Card className="mb-4 flex flex-wrap items-end gap-3 p-4 text-sm">
-          <Field label="13.º mês (% do salário base)"><Input type="number" min={0} max={100} step={1} className="w-32" value={pct13 ?? r.thirteenthPercent} onChange={(e) => setPct13(Number(e.target.value))} /></Field>
-          <Button variant="secondary" disabled={pct13 === null || pct13 === r.thirteenthPercent} onClick={async () => { if (await act(`/hr/payroll/${r.id}/thirteenth`, 'POST', { percent: pct13 })) setPct13(null); }}>Aplicar</Button>
-          <span className="pb-2 text-slate-500">Entra no ilíquido (com INSS e IRT). Vales e empréstimos são descontados automaticamente.</span>
-        </Card>
-      )}
       <div className="mb-6 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-8">
         <Card className="p-4"><div className="text-xs text-slate-500">Estado</div><Badge tone={statusTone(r.status)}>{PAYROLL_STATUS[r.status]}</Badge></Card>
         {([['Ilíquido', r.totals.gross], ['INSS (3% + 8%)', r.totals.inss], ['IRT', r.totals.irt], ['Líquido a pagar', r.totals.net], ['Pago', r.totals.paid], ['Em falta', r.totals.net - r.totals.paid], ['Custo empresa', r.totals.employerCost]] as const).map(([l, v]) => (
@@ -741,7 +733,7 @@ export function PayrollDetail() {
               {payable && <Td>{p.paid < p.net && <input type="checkbox" aria-label={`Seleccionar ${p.employee.name}`} checked={selected.includes(p.id)} onChange={() => toggle(p.id)} />}</Td>}
               <Td><Link className="font-medium text-brand-600 hover:underline" to={`/rh/trabalhadores/${p.employee.id}`}>{p.employee.name}</Link><div className="text-xs text-slate-500">{[p.employee.position, p.employee.department].filter(Boolean).join(' · ')}</div></Td>
               <Td className="text-right">{formatKz(p.baseSalary)}</Td><Td className="text-right">{formatKz(p.mealAllowance + p.transportAllowance + p.otherAllowances + p.headAllowance)}</Td>
-              <Td className="text-right">{p.thirteenth ? formatKz(p.thirteenth) : '-'}</Td>
+              <Td className="text-right">{p.thirteenth ? <>{formatKz(p.thirteenth)} <span className="text-xs text-slate-500">({p.thirteenthPercent}%)</span></> : '-'}</Td>
               <Td className="text-right">{p.overtimePay ? formatKz(p.overtimePay) : '-'}</Td><Td className="text-right">{p.piecePay ? formatKz(p.piecePay) : '-'}</Td><Td className="text-right">{p.bonus ? formatKz(p.bonus) : '-'}</Td>
               <Td className="text-right text-red-700">{p.absenceDeduction ? `-${formatKz(p.absenceDeduction)}` : '-'}</Td>
               <Td className="text-right">{formatKz(p.gross)}</Td><Td className="text-right">{formatKz(p.inssEmployee)}</Td><Td className="text-right">{formatKz(p.irt)}</Td><Td className="text-right">{p.loanDeduction ? formatKz(p.loanDeduction) : '-'}</Td><Td className="text-right">{p.otherDeductions ? formatKz(p.otherDeductions) : '-'}</Td>
@@ -822,7 +814,7 @@ function SlipPayments({ slip, canCancel, onClose, onChanged }: { slip: Slip; can
 }
 
 function SlipForm({ slip, onClose, onSaved }: { slip: Slip; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ bonus: slip.bonus, otherDeductions: slip.otherDeductions, notes: slip.notes ?? '' });
+  const [f, setF] = useState({ bonus: slip.bonus, otherDeductions: slip.otherDeductions, thirteenthPercent: slip.thirteenthPercent, notes: slip.notes ?? '' });
   const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -840,9 +832,11 @@ function SlipForm({ slip, onClose, onSaved }: { slip: Slip; onClose: () => void;
         <div className="grid grid-cols-2 gap-4">
           <Field label="Prémios (Kz)"><Input type="number" min={0} step={1} value={f.bonus} onChange={(e) => setF({ ...f, bonus: Number(e.target.value) })} /></Field>
           <Field label="Outros descontos (Kz)"><Input type="number" min={0} step={1} value={f.otherDeductions} onChange={(e) => setF({ ...f, otherDeductions: Number(e.target.value) })} /></Field>
+          <Field label="13.º mês (% do salário base)"><Input type="number" min={0} max={100} step={1} value={f.thirteenthPercent} onChange={(e) => setF({ ...f, thirteenthPercent: Number(e.target.value) })} /></Field>
+          <div className="pt-6 text-sm text-slate-600">= {formatKz(Math.round((slip.baseSalary * f.thirteenthPercent) / 100))}</div>
         </div>
         <Field label="Notas (aparecem no recibo)"><Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-        <p className="text-xs text-slate-500">Base, subsídios, faltas e horas extra vêm da ficha e da assiduidade: altere-os lá e use "Recalcular".</p>
+        <p className="text-xs text-slate-500">O 13.º entra no ilíquido (com INSS e IRT) e mantém-se ao usar "Recalcular". Base, subsídios, faltas e horas extra vêm da ficha e da assiduidade: altere-os lá e use "Recalcular".</p>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
       </form>
     </Modal>

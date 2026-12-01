@@ -320,7 +320,6 @@ export async function generateRun(ctx: Ctx, period: string) {
     prisma.stageLog.findMany({ where: { finishedAt: { gte: from, lt: to }, operatorId: { not: null } }, select: { operatorId: true, labourCost: true } }),
   ]);
   const kept = new Map(existing?.payslips.map((p) => [p.employeeId, p]));
-  const percent13 = existing?.thirteenthPercent ?? 0;
   const loans = await openLoans(period, existing?.id);
   return prisma.$transaction(async (tx) => {
     const run = existing
@@ -336,7 +335,8 @@ export async function generateRun(ctx: Ctx, period: string) {
         transportAllowance: e.transportAllowance,
         otherAllowances: e.otherAllowances,
         headAllowance: e.headAllowance,
-        thirteenth: thirteenthOf(e.baseSalary, percent13),
+        thirteenth: thirteenthOf(e.baseSalary, prev?.thirteenthPercent ?? 0),
+        thirteenthPercent: prev?.thirteenthPercent ?? 0,
         overtimeHours: mine.reduce((s, a) => s + a.overtimeHours, 0),
         unjustifiedAbsences: mine.filter((a) => a.status === 'ABSENT').length,
         piecePay: e.operatorId ? logs.filter((l) => l.operatorId === e.operatorId).reduce((s, l) => s + l.labourCost, 0) : 0,
@@ -357,16 +357,6 @@ export async function generateRun(ctx: Ctx, period: string) {
     await audit(ctx, { entity: 'PayrollRun', entityId: run.id, action: existing ? 'recalculate' : 'create', after: { period, employees: employees.length } }, tx);
     return run;
   }).then((run) => getRun(run.id));
-}
-
-/** % do 13.º mês na folha (rascunho): recalcula todos os recibos. */
-export async function setThirteenth(ctx: Ctx, runId: string, percent: number) {
-  const run = await prisma.payrollRun.findUnique({ where: { id: runId } });
-  if (!run) throw notFound('Folha de salários');
-  if (run.status !== 'DRAFT') throw new AppError(409, 'INVALID_STATE', 'A folha já foi aprovada');
-  await prisma.payrollRun.update({ where: { id: runId }, data: { thirteenthPercent: percent } });
-  await audit(ctx, { entity: 'PayrollRun', entityId: runId, action: 'thirteenth', before: { percent: run.thirteenthPercent }, after: { percent } });
-  return generateRun(ctx, run.period);
 }
 
 // ── Vales e empréstimos ──
@@ -416,13 +406,13 @@ export async function cancelLoan(ctx: Ctx, id: string) {
   return { ok: true };
 }
 
-export async function updatePayslip(ctx: Ctx, id: string, d: { bonus?: number; otherDeductions?: number; notes?: string | null }) {
+export async function updatePayslip(ctx: Ctx, id: string, d: { bonus?: number; otherDeductions?: number; thirteenthPercent?: number; notes?: string | null }) {
   const before = await prisma.payslip.findUnique({ where: { id }, include: { run: true } });
   if (!before) throw notFound('Recibo');
   if (before.run.status !== 'DRAFT') throw new AppError(409, 'INVALID_STATE', 'A folha já foi aprovada');
-  const merged = { ...before, ...d };
+  const merged = { ...before, ...d, ...(d.thirteenthPercent !== undefined && { thirteenth: thirteenthOf(before.baseSalary, d.thirteenthPercent) }) };
   const p = computePay({ ...merged, unjustifiedAbsences: merged.absences }, before.run.rules as PayrollRules);
-  const after = await prisma.payslip.update({ where: { id }, data: { ...d, gross: p.gross, inssEmployee: p.inssEmployee, inssEmployer: p.inssEmployer, irt: p.irt, net: p.net } });
+  const after = await prisma.payslip.update({ where: { id }, data: { ...d, thirteenth: merged.thirteenth, gross: p.gross, inssEmployee: p.inssEmployee, inssEmployer: p.inssEmployer, irt: p.irt, net: p.net } });
   await audit(ctx, { entity: 'Payslip', entityId: id, action: 'update', before, after });
   return after;
 }

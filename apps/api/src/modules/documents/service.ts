@@ -25,10 +25,17 @@ const include = {
   versions: { orderBy: { version: 'desc' as const }, select: { id: true, version: true, filename: true, mime: true, size: true, createdAt: true, uploadedById: true } },
 };
 
+/** Documentos de trabalhadores ficam só no RH: fora das listas gerais e só com hr.view. */
+export const HR_ENTITY = 'Employee';
+export const notHrDocument: Prisma.DocumentWhereInput = { links: { none: { entity: HR_ENTITY } } };
+const canSeeHr = (u: PublicUser) => u.isAdmin || hasPermission(u, 'hr.view');
+
 export async function listDocuments(u: PublicUser, q: ListQuery & { categoryId?: string; folderId?: string; entity?: string; entityId?: string; expiring?: number; tag?: string }) {
   const soon = q.expiring !== undefined ? new Date(Date.now() + q.expiring * 86400000) : null;
+  if (q.entity === HR_ENTITY && !canSeeHr(u)) throw forbidden();
   const where: Prisma.DocumentWhereInput = {
     deletedAt: null,
+    ...(q.entity !== HR_ENTITY && { AND: [notHrDocument] }),
     category: categoryFilter(u),
     ...(q.categoryId && { categoryId: q.categoryId }),
     ...(q.folderId && { folderId: q.folderId }),
@@ -48,6 +55,7 @@ export async function getDocument(u: PublicUser, id: string) {
   const d = await prisma.document.findFirst({ where: { id, deletedAt: null }, include: { ...include, category: true } });
   if (!d) throw notFound('Documento');
   if (!u.isAdmin && d.category.roleIds.length && !d.category.roleIds.includes(u.role.id)) throw forbidden();
+  if (d.links.some((l) => l.entity === HR_ENTITY) && !canSeeHr(u)) throw forbidden();
   return d;
 }
 
@@ -65,6 +73,7 @@ async function assertCategory(u: PublicUser, categoryId: string) {
 /** Só se pode ligar documentos a clientes a que se tem acesso (carteira). */
 async function assertLinks(u: PublicUser, links: Meta['links']) {
   for (const l of links) if (l.entity === 'Client') await getClient(u, l.entityId);
+  if (links.some((l) => l.entity === HR_ENTITY) && !canSeeHr(u)) throw forbidden();
 }
 
 async function linkTimeline(tx: Prisma.TransactionClient, links: Meta['links'], title: string, docId: string, userId: string) {

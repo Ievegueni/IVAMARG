@@ -152,7 +152,7 @@ async function commercial(now: Date, ownerId?: string) {
 
 async function documentsExpiring(now: Date) {
   return prisma.document.findMany({
-    where: { deletedAt: null, expiresAt: { not: null, lte: new Date(now.getTime() + 30 * DAY) } },
+    where: { deletedAt: null, expiresAt: { not: null, lte: new Date(now.getTime() + 30 * DAY) }, links: { none: { entity: 'Employee' } } },
     select: { id: true, title: true, expiresAt: true, category: { select: { name: true } } },
     orderBy: { expiresAt: 'asc' },
     take: 8,

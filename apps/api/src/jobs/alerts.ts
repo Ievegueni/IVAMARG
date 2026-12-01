@@ -45,7 +45,7 @@ export async function documentsExpiryAlert(now = new Date()) {
   const horizon = new Date(today.getTime() + (thresholds[0] ?? 0) * 86400000);
   const docs = await prisma.document.findMany({ where: { deletedAt: null, expiresAt: { not: null, lte: horizon } }, include: { category: true, links: { where: { entity: 'Employee' } } } });
   const [employeeText, company] = await Promise.all([getSetting('hr.documentMessage', ''), getSetting('company.name', 'Ivamarg')]);
-  const recipients = await usersWithPermission('documents.edit');
+  const [recipients, hrRecipients] = await Promise.all([usersWithPermission('documents.edit'), usersWithPermission('hr.view')]);
   const users = await prisma.user.findMany({ where: { id: { in: recipients } }, include: { role: true } });
   let sent = 0;
   for (const d of docs) {
@@ -53,12 +53,14 @@ export async function documentsExpiryAlert(now = new Date()) {
     // Menor limiar já atingido (ex.: faltam 12 dias → limiar 15); expirado → 0.
     const level = days <= 0 ? 0 : thresholds.filter((t) => days <= t).at(-1);
     if (level === undefined || (d.lastAlertDays !== null && d.lastAlertDays <= level)) continue;
-    const canSee = users.filter((u) => u.role.isAdmin || !d.category.roleIds.length || d.category.roleIds.includes(u.roleId)).map((u) => u.id);
+    // Documento de trabalhador: só o RH é avisado e o link abre a ficha do trabalhador.
+    const hrDoc = d.links.length > 0;
+    const canSee = hrDoc ? hrRecipients : users.filter((u) => u.role.isAdmin || !d.category.roleIds.length || d.category.roleIds.includes(u.roleId)).map((u) => u.id);
     const to = [...new Set([...canSee, ...(d.createdById ? [d.createdById] : [])])];
     await notify(to, {
       title: days <= 0 ? `Documento expirado: ${d.title}` : `Documento expira em ${days} dia(s): ${d.title}`,
       body: `${d.category.name} · validade ${d.expiresAt!.toISOString().slice(0, 10).split('-').reverse().join('/')}`,
-      link: `/documentos?id=${d.id}`,
+      link: hrDoc ? `/rh/trabalhadores/${d.links[0].entityId}` : `/documentos?id=${d.id}`,
     });
     await prisma.document.update({ where: { id: d.id }, data: { lastAlertDays: level } });
     await emitAutomation('DOCUMENT_EXPIRING', { documentId: d.id });

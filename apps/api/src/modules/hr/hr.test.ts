@@ -130,11 +130,13 @@ describe('RH', () => {
     let run5 = (await gestor.call('POST', '/hr/payroll', { period: p5 })).body;
     const slip = (r: { payslips: { employeeId: string }[] }) => r.payslips.find((p) => p.employeeId === id) as unknown as Record<string, number>;
     expect(slip(run5)).toMatchObject({ headAllowance: 30_000, thirteenth: 0, loanDeduction: 20_000, gross: 130_000 });
-    run5 = (await gestor.call('POST', `/hr/payroll/${run5.id}/thirteenth`, { percent: 50 })).body;
-    expect(slip(run5)).toMatchObject({ thirteenth: 50_000, gross: 180_000, loanDeduction: 20_000 }); // recalcular não desconta duas vezes
+    const slipId = (run5.payslips as { id: string; employeeId: string }[]).find((p) => p.employeeId === id)!.id;
+    expect((await gestor.call('PATCH', `/hr/payslips/${slipId}`, { thirteenthPercent: 50 })).body).toMatchObject({ thirteenth: 50_000, thirteenthPercent: 50, gross: 180_000 });
+    run5 = (await gestor.call('POST', '/hr/payroll', { period: run5.period })).body;
+    expect(slip(run5)).toMatchObject({ thirteenth: 50_000, thirteenthPercent: 50, gross: 180_000, loanDeduction: 20_000 }); // por trabalhador; recalcular mantém o 13.º e não desconta duas vezes
     expect((await gestor.call('POST', `/hr/loans/${loan.id}/cancel`)).body.error.code).toBe('LOAN_IN_USE');
     await gestor.call('POST', `/hr/payroll/${run5.id}/status`, { status: 'APPROVED' });
-    expect((await gestor.call('POST', `/hr/payroll/${run5.id}/thirteenth`, { percent: 100 })).body.error.code).toBe('INVALID_STATE');
+    expect((await gestor.call('PATCH', `/hr/payslips/${slipId}`, { thirteenthPercent: 100 })).body.error.code).toBe('INVALID_STATE');
 
     await gestor.call('POST', '/hr/payroll', { period: p6 });
     const emp = (await gestor.call('GET', `/hr/employees/${id}`)).body;

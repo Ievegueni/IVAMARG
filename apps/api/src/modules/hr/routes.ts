@@ -58,7 +58,6 @@ export async function hrRoutes(app: FastifyInstance) {
   app.get('/payroll', view, () => hr.listRuns());
   app.get<Id>('/payroll/:id', view, (req) => hr.getRun(req.params.id));
   app.post('/payroll', edit, (req) => hr.generateRun(ctxOf(req), z.object({ period }).parse(req.body).period));
-  app.post<Id>('/payroll/:id/thirteenth', edit, (req) => hr.setThirteenth(ctxOf(req), req.params.id, z.object({ percent: z.coerce.number().min(0).max(100) }).parse(req.body).percent));
   app.post('/loans', approve, (req) => hr.createLoan(ctxOf(req), salaryLoanSchema.parse(req.body)));
   app.post<Id>('/loans/:id/cancel', approve, (req) => hr.cancelLoan(ctxOf(req), req.params.id));
   app.patch<Id>('/payslips/:id', edit, (req) => hr.updatePayslip(ctxOf(req), req.params.id, payslipUpdateSchema.parse(req.body)));
