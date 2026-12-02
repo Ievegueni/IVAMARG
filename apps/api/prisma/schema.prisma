@@ -1516,12 +1516,18 @@ model SalaryLoan {
   date        DateTime        @db.Date
   notes       String?
   cancelledAt DateTime?
+  status      String          @default("PENDING") // PENDING | APPROVED | REJECTED | CANCELLED (só APPROVED desconta na folha)
+  method      String? // como foi entregue (definido na aprovação)
+  comment     String? // comentário da decisão (ex.: motivo da rejeição)
+  decidedById String?
+  decidedAt   DateTime?
   deductions  LoanDeduction[]
   createdById String?
   createdAt   DateTime        @default(now())
   updatedAt   DateTime        @updatedAt
 
   @@index([employeeId])
+  @@index([status])
 }
 
 model LoanDeduction {

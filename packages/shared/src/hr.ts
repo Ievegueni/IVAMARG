@@ -104,6 +104,8 @@ export const DEFAULT_SCHEDULE: WorkSchedule = { start: '08:00', end: '17:00', to
 /** Turno (backoffice hr.shifts); a tolerância e o mínimo de horas extra vêm do horário geral. */
 export type Shift = { code: string; name: string; start: string; end: string };
 export const LOAN_KINDS = { ADVANCE: 'Vale (adiantamento)', LOAN: 'Empréstimo' } as const;
+/** Pedido de vale/empréstimo: só o aprovado é entregue e descontado na folha. */
+export const LOAN_STATUS = { PENDING: 'Pendente', APPROVED: 'Aprovado', REJECTED: 'Rejeitado', CANCELLED: 'Anulado' } as const;
 
 const clean = (v: unknown) => String(v ?? '').trim().replace(/^'+/, '').trim();
 const pad = (n: number) => String(n).padStart(2, '0');

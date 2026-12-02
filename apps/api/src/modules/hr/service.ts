@@ -1,4 +1,4 @@
-import { ATTENDANCE_STATUS, attendanceFromPunches, formatDate, businessDays, computePay, DEFAULT_SCHEDULE, loanDeductions, salaryInstalment, thirteenthOf, type salaryLoanSchema, type salaryPaymentSchema, type Shift, type ListQuery, type PayrollRules, type WorkSchedule, attendanceSheetSchema, biometricImportSchema, employeeSchema, leaveSchema } from '@ivamarg/shared';
+import { ATTENDANCE_STATUS, attendanceFromPunches, formatDate, businessDays, computePay, DEFAULT_SCHEDULE, loanDeductions, salaryInstalment, thirteenthOf, type loanDecisionSchema, type salaryLoanSchema, type salaryPaymentSchema, type Shift, type ListQuery, type PayrollRules, type WorkSchedule, attendanceSheetSchema, biometricImportSchema, employeeSchema, leaveSchema } from '@ivamarg/shared';
 import { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { audit, type Ctx } from '../../lib/audit';
@@ -364,7 +364,7 @@ export async function generateRun(ctx: Ctx, period: string) {
 /** Vales/empréstimos activos com saldo, a descontar na folha do período (ignora descontos da própria folha, que vai ser recalculada). */
 async function openLoans(period: string, runId?: string) {
   const loans = await prisma.salaryLoan.findMany({
-    where: { cancelledAt: null, startPeriod: { lte: period } },
+    where: { status: 'APPROVED', cancelledAt: null, startPeriod: { lte: period } },
     include: { deductions: { where: runId ? { payslip: { runId: { not: runId } } } : {}, select: { amount: true } } },
     orderBy: { createdAt: 'asc' },
   });
@@ -379,27 +379,53 @@ export async function listLoans(employeeId: string) {
   });
 }
 
-/** Regista o vale/empréstimo e lança a saída de dinheiro como despesa "Adiantamentos a trabalhadores". */
+/** Lista de pedidos de vales/empréstimos de todos os trabalhadores (página Vales e empréstimos). */
+export async function listAllLoans(q: ListQuery & { status?: string }) {
+  const where = { ...(q.status && { status: q.status }), ...(q.search && { employee: { name: { contains: q.search, mode: 'insensitive' as const } } }) };
+  const [items, total] = await Promise.all([
+    prisma.salaryLoan.findMany({ where, include: { employee: { select: { id: true, number: true, name: true, department: true } }, deductions: { select: { amount: true } } }, ...pageArgs(q, ['date', 'createdAt'], { createdAt: 'desc' }) }),
+    prisma.salaryLoan.count({ where }),
+  ]);
+  return pageResult(items.map(({ deductions, ...l }) => { const repaid = deductions.reduce((s, x) => s + x.amount, 0); return { ...l, repaid, balance: l.amount - repaid }; }), total, q);
+}
+
+/** Pedido de vale/empréstimo: fica pendente até ser aprovado; só então é entregue (despesa) e descontado na folha. */
 export async function createLoan(ctx: Ctx, d: z.output<typeof salaryLoanSchema>) {
   const e = await prisma.employee.findFirst({ where: { id: d.employeeId, deletedAt: null } });
   if (!e) throw notFound('Trabalhador');
-  const { method, ...data } = d;
+  const loan = await prisma.salaryLoan.create({ data: { ...d, status: 'PENDING', createdById: ctx.userId } });
+  await audit(ctx, { entity: 'SalaryLoan', entityId: loan.id, action: 'create', after: loan });
+  return loan;
+}
+
+/** Aprovar lança a entrega como despesa "Adiantamentos a trabalhadores" e passa a descontar; rejeitar só muda o estado. */
+export async function decideLoan(ctx: Ctx, id: string, d: z.output<typeof loanDecisionSchema>) {
+  const loan = await prisma.salaryLoan.findUnique({ where: { id }, include: { employee: { select: { name: true } } } });
+  if (!loan) throw notFound('Vale');
+  if (loan.status !== 'PENDING') throw new AppError(409, 'INVALID_STATE', 'O pedido já foi decidido');
+  const decided = { comment: d.comment, decidedById: ctx.userId, decidedAt: new Date() };
   return prisma.$transaction(async (tx) => {
-    const loan = await tx.salaryLoan.create({ data: { ...data, createdById: ctx.userId } });
+    const { employee, ...before } = loan;
+    if (d.status === 'REJECTED') {
+      const after = await tx.salaryLoan.update({ where: { id }, data: { status: 'REJECTED', ...decided } });
+      await audit(ctx, { entity: 'SalaryLoan', entityId: id, action: 'reject', before, after }, tx);
+      return after;
+    }
+    const after = await tx.salaryLoan.update({ where: { id }, data: { status: 'APPROVED', date: d.date, method: d.method, ...decided } });
     const cat = await tx.entryCategory.upsert({ where: { name_type: { name: 'Adiantamentos a trabalhadores', type: 'EXPENSE' } }, create: { name: 'Adiantamentos a trabalhadores', type: 'EXPENSE' }, update: {} });
-    await tx.financialEntry.create({ data: { type: 'EXPENSE', categoryId: cat.id, amount: d.amount, date: d.date, description: `${d.kind === 'LOAN' ? 'Empréstimo' : 'Vale'} - ${e.name} (${method})`, salaryLoanId: loan.id, createdById: ctx.userId } });
-    await audit(ctx, { entity: 'SalaryLoan', entityId: loan.id, action: 'create', after: loan }, tx);
-    return loan;
+    await tx.financialEntry.create({ data: { type: 'EXPENSE', categoryId: cat.id, amount: loan.amount, date: d.date, description: `${loan.kind === 'LOAN' ? 'Empréstimo' : 'Vale'} - ${employee.name} (${d.method})`, salaryLoanId: id, createdById: ctx.userId } });
+    await audit(ctx, { entity: 'SalaryLoan', entityId: id, action: 'approve', before, after }, tx);
+    return after;
   });
 }
 
-/** Anular (erro de registo): só sem descontos já feitos; remove a despesa. */
+/** Anular (pedido pendente ou erro de registo): só sem descontos já feitos; remove a despesa, se houver. */
 export async function cancelLoan(ctx: Ctx, id: string) {
   const loan = await prisma.salaryLoan.findUnique({ where: { id }, include: { _count: { select: { deductions: true } } } });
-  if (!loan || loan.cancelledAt) throw notFound('Vale');
+  if (!loan || loan.cancelledAt || !['PENDING', 'APPROVED'].includes(loan.status)) throw notFound('Vale');
   if (loan._count.deductions) throw new AppError(409, 'LOAN_IN_USE', 'Já foi descontado numa folha; recalcule ou reabra a folha primeiro');
   await prisma.$transaction([
-    prisma.salaryLoan.update({ where: { id }, data: { cancelledAt: new Date() } }),
+    prisma.salaryLoan.update({ where: { id }, data: { status: 'CANCELLED', cancelledAt: new Date() } }),
     prisma.financialEntry.updateMany({ where: { salaryLoanId: id }, data: { deletedAt: new Date() } }),
   ]);
   await audit(ctx, { entity: 'SalaryLoan', entityId: id, action: 'cancel', before: loan });

@@ -16,7 +16,7 @@ import { FloorPage } from '../modules/floor/FloorPage';
 import { CommsSettingsPage } from '../modules/communication/CommsSettingsPage';
 import { InboxPage } from '../modules/communication/InboxPage';
 import { HomePage } from '../modules/dashboard/Dashboards';
-import { AttendancePage, BankDetailsPage, EmployeeDetail, EmployeesList, LeavesPage, PayrollDetail, PayrollList } from '../modules/hr/HrPages';
+import { AttendancePage, BankDetailsPage, EmployeeDetail, EmployeesList, LeavesPage, LoansPage, PayrollDetail, PayrollList } from '../modules/hr/HrPages';
 import { CleaningPage } from '../modules/operations/CleaningPage';
 import { OperationDetail, OperationsList } from '../modules/operations/OperationsPages';
 import { FinancePage } from '../modules/finance/FinancePage';
@@ -106,6 +106,7 @@ export const router = createBrowserRouter([
       { path: '/rh/trabalhadores/:id', element: <RequireAuth perm="hr.view"><EmployeeDetail /></RequireAuth> },
       { path: '/rh/assiduidade', element: <RequireAuth perm="hr.view"><AttendancePage /></RequireAuth> },
       { path: '/rh/ferias', element: <RequireAuth perm="hr.view"><LeavesPage /></RequireAuth> },
+      { path: '/rh/vales', element: <RequireAuth perm="hr.view"><LoansPage /></RequireAuth> },
       { path: '/rh/salarios', element: <RequireAuth perm="hr.view"><PayrollList /></RequireAuth> },
       { path: '/rh/salarios/:id', element: <RequireAuth perm="hr.view"><PayrollDetail /></RequireAuth> },
       { path: '/rh/coordenadas-bancarias', element: <RequireAuth perm="hr.view"><BankDetailsPage /></RequireAuth> },

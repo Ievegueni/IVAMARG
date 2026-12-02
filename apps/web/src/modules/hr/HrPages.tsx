@@ -1,4 +1,4 @@
-import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, formatDate, LOAN_KINDS, parseBiometric, PAYMENT_METHODS, salaryInstalment, formatKz, LEAVE_STATUS, LEAVE_TYPES, PAYROLL_STATUS } from '@ivamarg/shared';
+import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, formatDate, LOAN_KINDS, LOAN_STATUS, parseBiometric, PAYMENT_METHODS, salaryInstalment, formatKz, LEAVE_STATUS, LEAVE_TYPES, PAYROLL_STATUS } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
@@ -25,7 +25,7 @@ type Slip = {
   employee: { id: string; number: string; name: string; position: string; department?: string | null };
   run?: { id: string; period: string; status: keyof typeof PAYROLL_STATUS };
 };
-type Loan = { id: string; kind: keyof typeof LOAN_KINDS; amount: number; instalment: number; startPeriod: string; date: string; notes: string | null; cancelledAt: string | null; repaid: number; balance: number; deductions: { period: string; amount: number }[] };
+type Loan = { id: string; kind: keyof typeof LOAN_KINDS; status: keyof typeof LOAN_STATUS; amount: number; instalment: number; startPeriod: string; date: string; method: keyof typeof PAYMENT_METHODS | null; notes: string | null; comment: string | null; cancelledAt: string | null; repaid: number; balance: number; deductions?: { period: string; amount: number }[]; employee?: { id: string; number: string; name: string; department: string | null } };
 type Totals = { gross: number; net: number; paid: number; inss: number; irt: number; employerCost: number };
 type Run = { id: string; period: string; status: keyof typeof PAYROLL_STATUS; count: number } & Totals;
 
@@ -163,6 +163,7 @@ export function EmployeeDetail() {
   const [removing, setRemoving] = useState(false);
   const [lending, setLending] = useState(false);
   const [cancelLoan, setCancelLoan] = useState<string | null>(null);
+  const [decideLoan, setDecideLoan] = useState<{ loan: Loan; status: 'APPROVED' | 'REJECTED' } | null>(null);
   const [att, setAtt] = useState({ from: `${thisMonth()}-01`, to: localDate() });
   const e = res.data;
   if (res.error) return <Alert>{res.error}</Alert>;
@@ -218,16 +219,21 @@ export function EmployeeDetail() {
         <Card>
           <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
             <h2 className="font-semibold">Vales e empréstimos</h2>
-            {can('hr.approve') && <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setLending(true)}>Novo</Button>}
+            {can('hr.create') && <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setLending(true)}>Novo pedido</Button>}
           </div>
-          <Table head={['Data', 'Tipo', 'Valor', 'Desconto/mês', 'Descontado', 'Em dívida', '']} empty={!e.loans.length}>
+          <Table head={['Data', 'Tipo', 'Valor', 'Desconto/mês', 'Descontado', 'Em dívida', 'Estado', '']} empty={!e.loans.length}>
             {e.loans.map((l) => (
-              <tr key={l.id} className={l.cancelledAt ? 'text-slate-400 line-through' : ''}>
-                <Td>{formatDate(l.date)}</Td><Td>{LOAN_KINDS[l.kind]}<div className="text-xs text-slate-500">desde {l.startPeriod}{l.notes && ` · ${l.notes}`}</div></Td>
+              <tr key={l.id} className={['CANCELLED', 'REJECTED'].includes(l.status) ? 'text-slate-400' : ''}>
+                <Td>{formatDate(l.date)}</Td><Td>{LOAN_KINDS[l.kind]}<div className="text-xs text-slate-500">desde {l.startPeriod}{l.notes && ` · ${l.notes}`}{l.comment && ` · ${l.comment}`}</div></Td>
                 <Td className="text-right">{formatKz(l.amount)}</Td><Td className="text-right">{formatKz(l.instalment)}</Td>
-                <Td className="text-right">{formatKz(l.repaid)}{l.deductions.length > 0 && <div className="text-xs text-slate-500">{l.deductions.map((d) => d.period).join(', ')}</div>}</Td>
-                <Td className={`text-right font-medium ${l.balance && !l.cancelledAt ? 'text-amber-700' : ''}`}>{formatKz(l.cancelledAt ? 0 : l.balance)}</Td>
-                <Td>{can('hr.approve') && !l.cancelledAt && !l.repaid && <button className="cursor-pointer text-xs text-red-600 hover:underline" onClick={() => setCancelLoan(l.id)}>Anular</button>}</Td>
+                <Td className="text-right">{formatKz(l.repaid)}{!!l.deductions?.length && <div className="text-xs text-slate-500">{l.deductions.map((d) => d.period).join(', ')}</div>}</Td>
+                <Td className={`text-right font-medium ${l.balance && l.status === 'APPROVED' ? 'text-amber-700' : ''}`}>{l.status === 'APPROVED' ? formatKz(l.balance) : '-'}</Td>
+                <Td><Badge tone={statusTone(l.status)}>{LOAN_STATUS[l.status]}</Badge></Td>
+                <Td className="whitespace-nowrap">
+                  {can('hr.approve') && l.status === 'PENDING' && <button className="mr-3 cursor-pointer text-xs text-brand-600 hover:underline" onClick={() => setDecideLoan({ loan: l, status: 'APPROVED' })}>Aprovar</button>}
+                  {can('hr.approve') && l.status === 'PENDING' && <button className="mr-3 cursor-pointer text-xs text-red-600 hover:underline" onClick={() => setDecideLoan({ loan: l, status: 'REJECTED' })}>Rejeitar</button>}
+                  {can('hr.approve') && l.status === 'APPROVED' && !l.repaid && <button className="cursor-pointer text-xs text-red-600 hover:underline" onClick={() => setCancelLoan(l.id)}>Anular</button>}
+                </Td>
               </tr>
             ))}
           </Table>
@@ -253,6 +259,7 @@ export function EmployeeDetail() {
       {lending && <LoanForm employeeId={e.id} onClose={() => setLending(false)} onSaved={() => { setLending(false); res.reload(); }} />}
       {cancelLoan && <ConfirmModal danger title="Anular vale/empréstimo" message="A despesa correspondente é removida." onClose={() => setCancelLoan(null)}
         onConfirm={async () => { await api(`/hr/loans/${cancelLoan}/cancel`, { method: 'POST' }); res.reload(); }} />}
+      {decideLoan && <LoanDecision loan={decideLoan.loan} status={decideLoan.status} onClose={() => setDecideLoan(null)} onDone={() => { setDecideLoan(null); res.reload(); }} />}
       {leave && <LeaveForm employeeId={e.id} onClose={() => setLeave(false)} onSaved={() => { setLeave(false); res.reload(); }} />}
       {removing && <ConfirmModal danger title="Eliminar trabalhador" message={`${e.name} deixa de aparecer nas listas. O histórico (assiduidade, recibos) é mantido.`} onClose={() => setRemoving(false)}
         onConfirm={async () => { await api(`/hr/employees/${e.id}`, { method: 'DELETE' }); navigate('/rh/trabalhadores'); }} />}
@@ -261,39 +268,130 @@ export function EmployeeDetail() {
 }
 
 /** Vale (desconta tudo na folha indicada) ou empréstimo (desconto mensal até saldar). */
-function LoanForm({ employeeId, onClose, onSaved }: { employeeId: string; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ kind: 'ADVANCE', amount: 0, instalment: 0, startPeriod: thisMonth(), date: localDate(), method: 'CASH', notes: '' });
+function LoanForm({ employeeId, onClose, onSaved }: { employeeId?: string; onClose: () => void; onSaved: () => void }) {
+  const employees = useApi<Page<Employee>>(employeeId ? null : '/hr/employees?status=ACTIVE&pageSize=100');
+  const [f, setF] = useState({ employeeId: employeeId ?? '', kind: 'ADVANCE', amount: 0, instalment: 0, startPeriod: thisMonth(), date: localDate(), notes: '' });
   const [error, setError] = useState('');
   const loan = f.kind === 'LOAN';
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api('/hr/loans', { method: 'POST', body: { ...f, employeeId, instalment: loan ? f.instalment || null : null } });
+      await api('/hr/loans', { method: 'POST', body: { ...f, instalment: loan ? f.instalment || null : null } });
       onSaved();
     } catch (err) {
       setError(errMsg(err));
     }
   };
   return (
-    <Modal open title="Vale / empréstimo salarial" onClose={onClose}>
+    <Modal open title="Pedido de vale / empréstimo" onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <Alert>{error}</Alert>
+        {!employeeId && (
+          <Field label="Trabalhador"><Select required value={f.employeeId} onChange={(e) => setF({ ...f, employeeId: e.target.value })}><option value="">Seleccione…</option>{employees.data?.items.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</Select></Field>
+        )}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Tipo"><Select value={f.kind} onChange={(e) => setF({ ...f, kind: e.target.value })}>{Object.entries(LOAN_KINDS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
           <Field label="Valor (Kz)"><Input type="number" min={1} step={1} required value={f.amount || ''} onChange={(e) => setF({ ...f, amount: Number(e.target.value) })} /></Field>
           {loan && <Field label="Desconto por mês (Kz)"><Input type="number" min={1} step={1} required value={f.instalment || ''} onChange={(e) => setF({ ...f, instalment: Number(e.target.value) })} /></Field>}
           <Field label="Descontar a partir da folha de"><Input type="month" required value={f.startPeriod} onChange={(e) => setF({ ...f, startPeriod: e.target.value })} /></Field>
-          <Field label="Data de entrega"><Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
-          <Field label="Método"><Select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{Object.entries(PAYMENT_METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+          <Field label="Data pretendida"><Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         </div>
-        <Field label="Notas"><Input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
+        <Field label="Motivo / notas"><Input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         <p className="text-xs text-slate-500">
           {loan && f.amount && f.instalment ? `${Math.ceil(f.amount / f.instalment)} prestações. ` : ''}
-          O desconto é feito automaticamente ao processar a folha (nunca deixa o líquido negativo). A entrega é lançada como despesa "Adiantamentos a trabalhadores".
+          O pedido fica pendente até ser aprovado em Recursos humanos › Vales e empréstimos. Só depois de aprovado é lançado como despesa e descontado na folha (nunca deixa o líquido negativo).
         </p>
-        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Registar</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Registar pedido</Button></div>
       </form>
     </Modal>
+  );
+}
+
+/** Aprovar (data e forma de entrega) ou rejeitar (motivo) um pedido de vale/empréstimo. */
+function LoanDecision({ loan, status, onClose, onDone }: { loan: Loan; status: 'APPROVED' | 'REJECTED'; onClose: () => void; onDone: () => void }) {
+  const [f, setF] = useState({ date: localDate(), method: 'CASH', comment: '' });
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const approve = status === 'APPROVED';
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api(`/hr/loans/${loan.id}/decision`, { method: 'POST', body: approve ? { status, ...f } : { status, comment: f.comment } });
+      onDone();
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open title={approve ? 'Aprovar vale / empréstimo' : 'Rejeitar pedido'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <p className="text-sm">{LOAN_KINDS[loan.kind]} de <b>{formatKz(loan.amount)}</b>{loan.employee && <> para <b>{loan.employee.name}</b></>}, a descontar a partir da folha de {loan.startPeriod}{loan.kind === 'LOAN' && ` (${formatKz(loan.instalment)} por mês)`}.</p>
+        {approve && (
+          <div className="grid gap-4 sm:grid-cols-2">
+            <Field label="Data de entrega"><Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+            <Field label="Método"><Select value={f.method} onChange={(e) => setF({ ...f, method: e.target.value })}>{Object.entries(PAYMENT_METHODS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+          </div>
+        )}
+        <Field label={approve ? 'Comentário (opcional)' : 'Motivo da rejeição'}><Textarea required={!approve} value={f.comment} onChange={(e) => setF({ ...f, comment: e.target.value })} /></Field>
+        {approve && <p className="text-xs text-slate-500">A entrega é lançada como despesa "Adiantamentos a trabalhadores" e o desconto passa a ser feito automaticamente nas folhas.</p>}
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit" variant={approve ? 'primary' : 'danger'} disabled={busy}>{approve ? 'Aprovar' : 'Rejeitar'}</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Pedidos de vales e empréstimos de todos os trabalhadores, para aprovação (como as férias). */
+export function LoansPage() {
+  const { can } = useAuth();
+  const [page, setPage] = useState(1);
+  const [status, setStatus] = useState('PENDING');
+  const list = useApi<Page<Loan>>(`/hr/loans${toQuery({ page, status })}`);
+  const [creating, setCreating] = useState(false);
+  const [deciding, setDeciding] = useState<{ loan: Loan; status: 'APPROVED' | 'REJECTED' } | null>(null);
+  const [cancelling, setCancelling] = useState<Loan | null>(null);
+  return (
+    <>
+      <PageHeader title="Vales e empréstimos" actions={can('hr.create') && <Button onClick={() => setCreating(true)}>Novo pedido</Button>} />
+      <p className="mb-4 text-sm text-slate-500">Os pedidos ficam pendentes até serem aprovados. Só os aprovados são lançados como despesa e descontados nas folhas de salário.</p>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <Select value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
+          <option value="">Todos os estados</option>
+          {Object.entries(LOAN_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}
+        </Select>
+      </div>
+      <Alert>{list.error}</Alert>
+      <Card>
+        <Table head={['Trabalhador', 'Tipo', 'Valor', 'Desconto/mês', 'Desde', 'Data', 'Em dívida', 'Notas', 'Estado', '']} empty={list.data?.items.length === 0}>
+          {list.data?.items.map((l) => (
+            <tr key={l.id}>
+              <Td><Link className="font-medium text-brand-600 hover:underline" to={`/rh/trabalhadores/${l.employee!.id}`}>{l.employee!.name}</Link>{l.employee!.department && <div className="text-xs text-slate-500">{l.employee!.department}</div>}</Td>
+              <Td>{LOAN_KINDS[l.kind]}</Td><Td className="text-right font-medium">{formatKz(l.amount)}</Td><Td className="text-right">{formatKz(l.instalment)}</Td>
+              <Td>{l.startPeriod}</Td><Td className="whitespace-nowrap">{formatDate(l.date)}{l.method && l.status === 'APPROVED' && <div className="text-xs text-slate-500">{PAYMENT_METHODS[l.method]}</div>}</Td>
+              <Td className="text-right">{l.status === 'APPROVED' ? formatKz(l.balance) : '-'}</Td>
+              <Td className="max-w-56 truncate">{l.notes ?? '-'}{l.comment && <div className="text-xs text-slate-500">{l.comment}</div>}</Td>
+              <Td><Badge tone={statusTone(l.status)}>{LOAN_STATUS[l.status]}</Badge></Td>
+              <Td className="whitespace-nowrap">
+                {can('hr.approve') && l.status === 'PENDING' && (
+                  <div className="flex gap-2">
+                    <Button className="min-h-8 px-3 py-1" onClick={() => setDeciding({ loan: l, status: 'APPROVED' })}>Aprovar</Button>
+                    <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setDeciding({ loan: l, status: 'REJECTED' })}>Rejeitar</Button>
+                  </div>
+                )}
+                {can('hr.approve') && l.status === 'APPROVED' && !l.repaid && <Button variant="secondary" className="min-h-8 px-3 py-1" onClick={() => setCancelling(l)}>Anular</Button>}
+              </Td>
+            </tr>
+          ))}
+        </Table>
+        {list.data && <Pagination {...list.data} onPage={setPage} />}
+      </Card>
+      {creating && <LoanForm onClose={() => setCreating(false)} onSaved={() => { setCreating(false); list.reload(); }} />}
+      {deciding && <LoanDecision loan={deciding.loan} status={deciding.status} onClose={() => setDeciding(null)} onDone={() => { setDeciding(null); list.reload(); }} />}
+      {cancelling && <ConfirmModal danger title="Anular vale/empréstimo" message="A despesa correspondente é removida e deixa de ser descontado." onClose={() => setCancelling(null)}
+        onConfirm={async () => { await api(`/hr/loans/${cancelling.id}/cancel`, { method: 'POST' }); list.reload(); }} />}
+    </>
   );
 }
 

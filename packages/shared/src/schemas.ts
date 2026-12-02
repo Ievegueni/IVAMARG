@@ -562,6 +562,11 @@ export const salaryLoanSchema = z.object({
   method: z.enum(keys(PAYMENT_METHODS)).default('CASH'),
   notes: optText,
 }).transform((d) => ({ ...d, instalment: d.kind === 'ADVANCE' ? d.amount : Math.min(d.instalment ?? d.amount, d.amount) }));
+/** Decisão sobre um pedido de vale: aprovar (com data e forma de entrega) ou rejeitar (com motivo). */
+export const loanDecisionSchema = z.discriminatedUnion('status', [
+  z.object({ status: z.literal('APPROVED'), date: z.coerce.date(), method: z.enum(keys(PAYMENT_METHODS)).default('CASH'), comment: optText }),
+  z.object({ status: z.literal('REJECTED'), comment: z.string().trim().min(3, 'Indique o motivo da rejeição') }),
+]);
 const hm = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Hora inválida (HH:MM)');
 export const shiftsSchema = z.array(z.object({ code: z.string().trim().min(1).max(20), name: z.string().trim().min(1, 'Nome do turno obrigatório'), start: hm, end: hm }))
   .refine((l) => new Set(l.map((s) => s.code)).size === l.length, 'Códigos de turno repetidos');

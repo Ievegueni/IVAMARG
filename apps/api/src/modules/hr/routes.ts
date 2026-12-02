@@ -1,5 +1,5 @@
 import multipart from '@fastify/multipart';
-import { attendanceSheetSchema, biometricImportSchema, salaryPaymentSchema, employeeSchema, leaveSchema, listQuerySchema, salaryLoanSchema, MAX_UPLOAD_MB, payslipUpdateSchema } from '@ivamarg/shared';
+import { attendanceSheetSchema, biometricImportSchema, loanDecisionSchema, salaryPaymentSchema, employeeSchema, leaveSchema, listQuerySchema, salaryLoanSchema, MAX_UPLOAD_MB, payslipUpdateSchema } from '@ivamarg/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
@@ -71,7 +71,9 @@ export async function hrRoutes(app: FastifyInstance) {
   app.get('/payroll', view, () => hr.listRuns());
   app.get<Id>('/payroll/:id', view, (req) => hr.getRun(req.params.id));
   app.post('/payroll', edit, (req) => hr.generateRun(ctxOf(req), z.object({ period }).parse(req.body).period));
-  app.post('/loans', approve, (req) => hr.createLoan(ctxOf(req), salaryLoanSchema.parse(req.body)));
+  app.get('/loans', view, (req) => hr.listAllLoans(listQuerySchema.extend({ status: z.string().optional() }).parse(req.query)));
+  app.post('/loans', create, (req) => hr.createLoan(ctxOf(req), salaryLoanSchema.parse(req.body)));
+  app.post<Id>('/loans/:id/decision', approve, (req) => hr.decideLoan(ctxOf(req), req.params.id, loanDecisionSchema.parse(req.body)));
   app.post<Id>('/loans/:id/cancel', approve, (req) => hr.cancelLoan(ctxOf(req), req.params.id));
   app.patch<Id>('/payslips/:id', edit, (req) => hr.updatePayslip(ctxOf(req), req.params.id, payslipUpdateSchema.parse(req.body)));
   app.post<Id>('/payroll/:id/status', approve, (req) => hr.setRunStatus(ctxOf(req), req.params.id, z.object({ status: z.enum(['APPROVED', 'DRAFT']) }).parse(req.body).status));

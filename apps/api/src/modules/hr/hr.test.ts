@@ -125,6 +125,11 @@ describe('RH', () => {
     const id = (await gestor.call('POST', '/hr/employees', { name: `Chefe ${run}`, position: 'Chefe de secção', hireDate: '2026-01-05', baseSalary: 100_000, headAllowance: 30_000 })).body.id as string;
     expect((await financeiro.call('POST', '/hr/loans', { employeeId: id, kind: 'LOAN', amount: 50_000, instalment: 20_000, startPeriod: p5, date: `${p5}-02` })).status).toBe(403);
     const loan = (await gestor.call('POST', '/hr/loans', { employeeId: id, kind: 'LOAN', amount: 50_000, instalment: 20_000, startPeriod: p5, date: `${p5}-02` })).body;
+    expect(loan.status).toBe('PENDING'); // pedido: sem despesa nem desconto até ser aprovado
+    expect(await prisma.financialEntry.findUnique({ where: { salaryLoanId: loan.id } })).toBeNull();
+    expect((await gestor.call('POST', `/hr/loans/${loan.id}/decision`, { status: 'REJECTED' })).status).toBe(400); // rejeitar exige motivo
+    expect((await gestor.call('POST', `/hr/loans/${loan.id}/decision`, { status: 'APPROVED', date: `${p5}-02`, method: 'CASH' })).body.status).toBe('APPROVED');
+    expect((await gestor.call('POST', `/hr/loans/${loan.id}/decision`, { status: 'APPROVED', date: `${p5}-02` })).body.error.code).toBe('INVALID_STATE');
     expect(await prisma.financialEntry.findUnique({ where: { salaryLoanId: loan.id } })).toMatchObject({ amount: 50_000, type: 'EXPENSE' });
 
     let run5 = (await gestor.call('POST', '/hr/payroll', { period: p5 })).body;

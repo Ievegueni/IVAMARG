@@ -79,6 +79,7 @@ const NAV: Group[] = [
       { to: '/rh/trabalhadores', label: 'Trabalhadores', perm: 'hr.view' },
       { to: '/rh/assiduidade', label: 'Assiduidade', perm: 'hr.view' },
       { to: '/rh/ferias', label: 'Férias e ausências', perm: 'hr.view' },
+      { to: '/rh/vales', label: 'Vales e empréstimos', perm: 'hr.view' },
       { to: '/rh/salarios', label: 'Folhas de salário', perm: 'hr.view' },
       { to: '/rh/coordenadas-bancarias', label: 'Coordenadas bancárias', perm: 'hr.view' },
     ],
