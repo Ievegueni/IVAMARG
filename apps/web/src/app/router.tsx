@@ -16,7 +16,7 @@ import { FloorPage } from '../modules/floor/FloorPage';
 import { CommsSettingsPage } from '../modules/communication/CommsSettingsPage';
 import { InboxPage } from '../modules/communication/InboxPage';
 import { HomePage } from '../modules/dashboard/Dashboards';
-import { AttendancePage, EmployeeDetail, EmployeesList, LeavesPage, PayrollDetail, PayrollList } from '../modules/hr/HrPages';
+import { AttendancePage, BankDetailsPage, EmployeeDetail, EmployeesList, LeavesPage, PayrollDetail, PayrollList } from '../modules/hr/HrPages';
 import { CleaningPage } from '../modules/operations/CleaningPage';
 import { OperationDetail, OperationsList } from '../modules/operations/OperationsPages';
 import { FinancePage } from '../modules/finance/FinancePage';
@@ -108,6 +108,7 @@ export const router = createBrowserRouter([
       { path: '/rh/ferias', element: <RequireAuth perm="hr.view"><LeavesPage /></RequireAuth> },
       { path: '/rh/salarios', element: <RequireAuth perm="hr.view"><PayrollList /></RequireAuth> },
       { path: '/rh/salarios/:id', element: <RequireAuth perm="hr.view"><PayrollDetail /></RequireAuth> },
+      { path: '/rh/coordenadas-bancarias', element: <RequireAuth perm="hr.view"><BankDetailsPage /></RequireAuth> },
       { path: '/limpeza', element: <RequireAuth perm="operations.view"><CleaningPage key="CLEANING" kind="CLEANING" /></RequireAuth> },
       { path: '/jardinagem', element: <RequireAuth perm="operations.view"><CleaningPage key="GARDENING" kind="GARDENING" /></RequireAuth> },
       { path: '/documentos', element: <RequireAuth perm="documents.view"><DocumentsPage /></RequireAuth> },

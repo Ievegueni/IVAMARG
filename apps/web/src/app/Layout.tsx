@@ -80,6 +80,7 @@ const NAV: Group[] = [
       { to: '/rh/assiduidade', label: 'Assiduidade', perm: 'hr.view' },
       { to: '/rh/ferias', label: 'Férias e ausências', perm: 'hr.view' },
       { to: '/rh/salarios', label: 'Folhas de salário', perm: 'hr.view' },
+      { to: '/rh/coordenadas-bancarias', label: 'Coordenadas bancárias', perm: 'hr.view' },
     ],
   },
   { key: 'reports', label: 'Relatórios e KPIs', icon: BarChart3, items: [{ to: '/relatorios', label: 'Relatórios e KPIs', perm: 'reports.view' }] },

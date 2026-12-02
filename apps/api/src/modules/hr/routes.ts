@@ -29,6 +29,19 @@ export async function hrRoutes(app: FastifyInstance) {
     return reply.code(204).send();
   });
 
+  // Coordenadas bancárias para pagamentos (lista, PDF ou Excel).
+  const bankQuery = z.object({ period: period.optional().or(z.literal('').transform(() => undefined)), department: z.string().optional(), bank: z.string().optional() });
+  app.get('/bank-details', view, (req) => hr.bankDetails(bankQuery.parse(req.query)));
+  app.get<{ Querystring: unknown }>('/bank-details/export', { preHandler: app.guard('hr.export') }, async (req, reply) => {
+    const q = bankQuery.extend({ format: z.enum(['pdf', 'xlsx']).default('pdf') }).parse(req.query);
+    const data = await hr.bankDetailsReport(q);
+    await audit(ctxOf(req), { entity: 'Employee', action: 'export_bank_details', after: q });
+    const name = `coordenadas-bancarias${data.period ? `-${data.period}` : ''}.${q.format}`;
+    return q.format === 'pdf'
+      ? reply.type('application/pdf').header('Content-Disposition', `inline; filename="${name}"`).send(await toPdf(data.report, data.company))
+      : reply.type('application/vnd.openxmlformats-officedocument.spreadsheetml.sheet').header('Content-Disposition', `attachment; filename="${name}"`).send(await toXlsx(data.report));
+  });
+
   app.get('/attendance', view, (req) => hr.attendanceSheet(z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query).date));
   app.put('/attendance', edit, (req) => hr.saveAttendance(ctxOf(req), attendanceSheetSchema.parse(req.body)));
   // Marcações já lidas no browser (CSV/Excel do relógio); ficheiros de vários meses passam do limite padrão de 1 MB.

@@ -482,3 +482,68 @@ export async function cancelSalaryPayment(ctx: Ctx, id: string) {
     return { ok: true };
   });
 }
+
+// ── Coordenadas bancárias ──
+
+/** IBAN sem espaços, pontos nem traços, em maiúsculas. */
+export const compactIban = (v: string | null) => (v ?? '').replace(/[^0-9A-Za-z]/g, '').toUpperCase();
+/** IBAN angolano: AO + 2 dígitos de controlo + 21 dígitos (25 caracteres). */
+const ibanOk = (v: string) => /^AO\d{23}$/.test(v);
+
+/**
+ * Lista de coordenadas bancárias para pagamentos. Com `period` (folha existente) lista só quem está nessa folha,
+ * com o líquido e o que falta pagar; sem folha, todos os trabalhadores não demitidos.
+ */
+export async function bankDetails(q: { period?: string; department?: string; bank?: string }) {
+  const run = q.period ? await prisma.payrollRun.findUnique({ where: { period: q.period }, include: { payslips: { select: { employeeId: true, net: true, paid: true } } } }) : null;
+  const slips = new Map(run?.payslips.map((p) => [p.employeeId, p]));
+  const employees = await prisma.employee.findMany({
+    where: { deletedAt: null, ...(run ? { id: { in: [...slips.keys()] } } : { status: { not: 'TERMINATED' } }) },
+    select: { id: true, number: true, name: true, position: true, department: true, bank: true, iban: true, status: true },
+    orderBy: { name: 'asc' },
+  });
+  const all = employees.map((e) => {
+    const iban = compactIban(e.iban);
+    const s = slips.get(e.id);
+    return { ...e, bank: e.bank?.trim() || null, iban: iban || null, ibanOk: !iban || ibanOk(iban), net: s?.net ?? null, due: s ? Math.max(0, s.net - s.paid) : null };
+  });
+  const banks = [...new Set(all.map((r) => r.bank ?? '-'))].sort((a, b) => Number(a === '-') - Number(b === '-') || a.localeCompare(b));
+  const departments = [...new Set(all.map((r) => r.department?.trim() || '-'))].sort();
+  const rows = all
+    .filter((r) => (!q.bank || (r.bank ?? '-') === q.bank) && (!q.department || (r.department?.trim() || '-') === q.department))
+    // por banco (sem banco no fim) e depois por nome
+    .sort((a, b) => Number(!a.bank) - Number(!b.bank) || (a.bank ?? '').localeCompare(b.bank ?? '') || a.name.localeCompare(b.name));
+  return {
+    period: run?.period ?? null,
+    runStatus: run?.status ?? null,
+    banks,
+    departments,
+    rows,
+    totals: { count: rows.length, withoutIban: rows.filter((r) => !r.iban).length, invalidIban: rows.filter((r) => !r.ibanOk).length, net: rows.reduce((s, r) => s + (r.net ?? 0), 0), due: rows.reduce((s, r) => s + (r.due ?? 0), 0) },
+  };
+}
+
+/** A mesma lista no formato dos relatórios (PDF/Excel). */
+export async function bankDetailsReport(q: { period?: string; department?: string; bank?: string }) {
+  const [d, company] = await Promise.all([bankDetails(q), getSetting('company.name', '')]);
+  const withPay = !!d.period;
+  const filters = [d.period ? `Folha ${d.period}` : 'Todos os trabalhadores', q.department, q.bank && `Banco ${q.bank}`].filter(Boolean).join(' · ');
+  const report: ReportData = {
+    title: 'Coordenadas bancárias',
+    subtitle: `${filters} · ${d.rows.length} trabalhador(es)`,
+    sections: [{
+      title: 'Coordenadas bancárias',
+      columns: [
+        { key: 'number', label: 'N.º', type: 'text' as const },
+        { key: 'name', label: 'Trabalhador', type: 'text' as const },
+        { key: 'department', label: 'Departamento', type: 'text' as const },
+        { key: 'bank', label: 'Banco', type: 'text' as const },
+        { key: 'iban', label: 'IBAN', type: 'text' as const },
+        ...(withPay ? [{ key: 'net', label: 'Líquido', type: 'kz' as const }, { key: 'due', label: 'A pagar', type: 'kz' as const }] : []),
+      ],
+      rows: d.rows.map((r) => ({ number: r.number, name: r.name, department: r.department, bank: r.bank, iban: r.iban ? (r.ibanOk ? r.iban : `${r.iban} (verificar)`) : 'SEM IBAN', net: r.net, due: r.due })),
+      ...(withPay && { totals: { net: d.totals.net, due: d.totals.due } }),
+    }],
+  };
+  return { company, report, period: d.period };
+}

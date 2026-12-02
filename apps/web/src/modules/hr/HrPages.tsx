@@ -1,6 +1,6 @@
 import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, formatDate, LOAN_KINDS, parseBiometric, PAYMENT_METHODS, salaryInstalment, formatKz, LEAVE_STATUS, LEAVE_TYPES, PAYROLL_STATUS } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHeader, Pagination, Select, Table, Td, Textarea } from '../../components/ui';
 import { readSheet } from 'read-excel-file/browser';
@@ -674,6 +674,7 @@ export function PayrollList() {
 export function PayrollDetail() {
   const { id } = useParams() as { id: string };
   const { can } = useAuth();
+  const navigate = useNavigate();
   const res = useApi<{ id: string; period: string; status: keyof typeof PAYROLL_STATUS; payslips: Slip[]; totals: Totals }>(`/hr/payroll/${id}`);
   const { error, act } = useAction(res.reload);
   const [editing, setEditing] = useState<Slip | null>(null);
@@ -702,6 +703,7 @@ export function PayrollDetail() {
         <div className="flex flex-wrap gap-2">
           {can('hr.edit') && draft && <Button variant="secondary" onClick={() => act('/hr/payroll', 'POST', { period: r.period })}>Recalcular</Button>}
           {can('hr.export') && <Button variant="secondary" onClick={() => openFile(`/hr/payroll/${r.id}/pdf`)}>Recibos (PDF)</Button>}
+          <Button variant="secondary" onClick={() => navigate(`/rh/coordenadas-bancarias?periodo=${r.period}`)}>Coordenadas bancárias</Button>
           {can('hr.approve') && draft && <Button onClick={() => act(`/hr/payroll/${r.id}/status`, 'POST', { status: 'APPROVED' })}>Aprovar</Button>}
           {can('hr.approve') && r.status === 'APPROVED' && <Button variant="secondary" onClick={() => act(`/hr/payroll/${r.id}/status`, 'POST', { status: 'DRAFT' })}>Reabrir</Button>}
           {can('hr.approve') && paidSlips.length > 0 && <Button variant="secondary" onClick={() => send(paidSlips.map((p) => p.id))}>Enviar recibos aos pagos ({paidSlips.length})</Button>}
@@ -840,5 +842,100 @@ function SlipForm({ slip, onClose, onSaved }: { slip: Slip; onClose: () => void;
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
       </form>
     </Modal>
+  );
+}
+
+// ── Coordenadas bancárias ──
+
+type BankRow = { id: string; number: string; name: string; position: string; department: string | null; bank: string | null; iban: string | null; ibanOk: boolean; net: number | null; due: number | null };
+type BankList = { period: string | null; runStatus: keyof typeof PAYROLL_STATUS | null; banks: string[]; departments: string[]; rows: BankRow[]; totals: { count: number; withoutIban: number; invalidIban: number; net: number; due: number } };
+
+/** IBAN em grupos de 4 para leitura (a cópia e o Excel levam-no sem espaços). */
+const groupIban = (v: string) => v.replace(/(.{4})(?=.)/g, '$1 ');
+
+/** Lista das coordenadas bancárias dos trabalhadores, para preparar as transferências dos salários. */
+export function BankDetailsPage() {
+  const { can } = useAuth();
+  const runs = useApi<Run[]>('/hr/payroll');
+  const initial = useSearchParams()[0].get('periodo');
+  const [f, setF] = useState<{ period: string | null; department: string; bank: string }>({ period: initial, department: '', bank: '' });
+  const period = f.period ?? runs.data?.[0]?.period ?? '';
+  const list = useApi<BankList>(runs.data || initial ? `/hr/bank-details${toQuery({ period, department: f.department, bank: f.bank })}` : null);
+  const [copied, setCopied] = useState('');
+  const [error, setError] = useState('');
+  const d = list.data;
+  const withPay = !!d?.period;
+  const copy = async (r: BankRow) => {
+    await navigator.clipboard.writeText(r.iban!).catch(() => undefined);
+    setCopied(r.id);
+    setTimeout(() => setCopied((c) => (c === r.id ? '' : c)), 1500);
+  };
+  const exportAs = (format: 'pdf' | 'xlsx') => openFile(`/hr/bank-details/export${toQuery({ period, department: f.department, bank: f.bank, format })}`).catch((e) => setError(errMsg(e)));
+  const byBank = d ? d.banks.map((b) => ({ bank: b, rows: d.rows.filter((r) => (r.bank ?? '-') === b) })).filter((g) => g.rows.length) : [];
+  return (
+    <>
+      <PageHeader title="Coordenadas bancárias" actions={can('hr.export') && (
+        <div className="flex gap-2">
+          <Button variant="secondary" onClick={() => exportAs('xlsx')}>Excel</Button>
+          <Button variant="secondary" onClick={() => exportAs('pdf')}>PDF</Button>
+        </div>
+      )} />
+      <p className="mb-4 text-sm text-slate-500">Banco e IBAN de cada trabalhador, ordenados por banco. Escolhendo uma folha de salários, aparecem só os trabalhadores dessa folha, com o líquido e o valor ainda por pagar. Os dados vêm da ficha de cada trabalhador.</p>
+      <div className="mb-4 grid gap-3 sm:grid-cols-3">
+        <Select aria-label="Folha de salários" value={period} onChange={(e) => setF({ ...f, period: e.target.value })}>
+          <option value="">Sem folha (todos os trabalhadores)</option>
+          {runs.data?.map((r) => <option key={r.id} value={r.period}>Folha {r.period} ({PAYROLL_STATUS[r.status]})</option>)}
+        </Select>
+        <Select aria-label="Departamento" value={f.department} onChange={(e) => setF({ ...f, department: e.target.value })}>
+          <option value="">Todos os departamentos</option>
+          {d?.departments.map((x) => <option key={x} value={x}>{x === '-' ? 'Sem departamento' : x}</option>)}
+        </Select>
+        <Select aria-label="Banco" value={f.bank} onChange={(e) => setF({ ...f, bank: e.target.value })}>
+          <option value="">Todos os bancos</option>
+          {d?.banks.map((x) => <option key={x} value={x}>{x === '-' ? 'Sem banco' : x}</option>)}
+        </Select>
+      </div>
+      <Alert>{error || list.error || runs.error}</Alert>
+      {d && (d.totals.withoutIban > 0 || d.totals.invalidIban > 0) && (
+        <div className="mb-4"><Alert tone="info">
+          {[d.totals.withoutIban && `${d.totals.withoutIban} trabalhador(es) sem IBAN na ficha`, d.totals.invalidIban && `${d.totals.invalidIban} IBAN com formato estranho (um IBAN angolano tem AO + 23 dígitos)`].filter(Boolean).join('; ')}. Corrija na ficha do trabalhador.
+        </Alert></div>
+      )}
+      {d && byBank.length > 1 && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-4 xl:grid-cols-6">
+          {byBank.map((g) => (
+            <button key={g.bank} type="button" className="cursor-pointer text-left" onClick={() => setF({ ...f, bank: f.bank === g.bank ? '' : g.bank })}><Card className={`p-4 ${f.bank === g.bank ? 'ring-2 ring-brand-500' : ''}`}>
+              <div className="text-xs text-slate-500">{g.bank === '-' ? 'Sem banco' : g.bank} · {g.rows.length}</div>
+              <div className="text-lg font-semibold">{withPay ? formatKz(g.rows.reduce((s, r) => s + (r.due ?? 0), 0)) : `${g.rows.length} trab.`}</div>
+              {withPay && <div className="text-xs text-slate-500">por pagar</div>}
+            </Card></button>
+          ))}
+        </div>
+      )}
+      <Card className="[&_td]:whitespace-nowrap">
+        <Table head={['N.º', 'Trabalhador', 'Departamento', 'Banco', 'IBAN', ...(withPay ? ['Líquido', 'Por pagar'] : [])]} empty={d?.rows.length === 0}>
+          {d?.rows.map((r) => (
+            <tr key={r.id}>
+              <Td className="font-medium">{r.number}</Td>
+              <Td><Link className="font-medium text-brand-600 hover:underline" to={`/rh/trabalhadores/${r.id}`}>{r.name}</Link><div className="text-xs text-slate-500">{r.position}</div></Td>
+              <Td>{r.department ?? '-'}</Td>
+              <Td>{r.bank ?? '-'}</Td>
+              <Td>
+                {r.iban ? (
+                  <span className="inline-flex items-center gap-2">
+                    <span className={`font-mono ${r.ibanOk ? '' : 'text-amber-700'}`} title={r.ibanOk ? undefined : 'Formato estranho: verificar na ficha'}>{groupIban(r.iban)}</span>
+                    <button className="cursor-pointer text-xs text-brand-600 hover:underline" onClick={() => copy(r)}>{copied === r.id ? 'Copiado' : 'Copiar'}</button>
+                  </span>
+                ) : <Badge tone="red">Sem IBAN</Badge>}
+              </Td>
+              {withPay && <><Td className="text-right">{formatKz(r.net ?? 0)}</Td><Td className={`text-right font-semibold ${r.due ? '' : 'text-green-700'}`}>{r.due ? formatKz(r.due) : 'Pago'}</Td></>}
+            </tr>
+          ))}
+          {d && withPay && d.rows.length > 0 && (
+            <tr className="font-semibold"><Td>Total</Td><Td>{d.totals.count} trabalhador(es)</Td><Td /><Td /><Td /><Td className="text-right">{formatKz(d.totals.net)}</Td><Td className="text-right">{formatKz(d.totals.due)}</Td></tr>
+          )}
+        </Table>
+      </Card>
+    </>
   );
 }
