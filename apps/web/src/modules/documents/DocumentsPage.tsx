@@ -6,6 +6,7 @@ import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHead
 import { api, toQuery, upload } from '../../lib/api';
 import { errMsg, toDateInput } from '../../lib/format';
 import { useApi, type Page } from '../../lib/useApi';
+import { Folder as FolderIcon } from 'lucide-react';
 
 export type Doc = {
   id: string; title: string; description: string | null; tags: string[]; issuedAt: string | null; expiresAt: string | null; currentVersion: number; createdAt: string; createdById: string | null;
@@ -14,6 +15,16 @@ export type Doc = {
   versions: { id: string; version: number; filename: string; mime: string; size: number; createdAt: string }[];
 };
 type Cat = { id: string; name: string; roleIds: string[]; active: boolean };
+type Folder = { id: string; name: string; parentId: string | null };
+
+/** Caminho da pasta (raiz → pasta), para breadcrumb e selects. */
+const folderPath = (folders: Folder[], id: string | null) => {
+  const path: Folder[] = [];
+  for (let f = folders.find((x) => x.id === id); f; f = folders.find((x) => x.id === f!.parentId)) path.unshift(f);
+  return path;
+};
+/** Todas as pastas em árvore (pais antes dos filhos), com o caminho completo. */
+const folderOptions = (folders: Folder[]) => folders.map((f) => ({ id: f.id, label: folderPath(folders, f.id).map((x) => x.name).join(' › ') })).sort((a, b) => a.label.localeCompare(b.label, 'pt'));
 
 const ACCEPT = DOCUMENT_MIME.join(',');
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
@@ -32,9 +43,17 @@ export function DocumentsPage() {
   const [params, setParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [f, setF] = useState({ search: '', categoryId: '', expiring: '' });
-  const list = useApi<Page<Doc>>(`/documents${toQuery({ page, ...f })}`);
+  const [folderId, setFolderId] = useState<string | null>(null);
+  const list = useApi<Page<Doc>>(`/documents${toQuery({ page, ...f, folderId })}`);
   const cats = useApi<Cat[]>('/documents/categories');
+  const folders = useApi<Folder[]>('/documents/folders');
   const [uploading, setUploading] = useState(false);
+  const [newFolder, setNewFolder] = useState(false);
+  const all = folders.data ?? [];
+  const path = folderPath(all, folderId);
+  const go = (id: string | null) => { setFolderId(id); setPage(1); };
+  // Dentro da pasta Jurídico, o documento nasce na categoria Jurídico (acesso restrito).
+  const defaultCategory = path[0]?.name === 'Jurídico' ? cats.data?.find((c) => c.name === 'Jurídico')?.id : undefined;
   const [open, setOpen] = useState<string | null>(params.get('id'));
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
 
@@ -54,18 +73,41 @@ export function DocumentsPage() {
           <option value="90">Expiram em 90 dias (ou expirados)</option>
         </Select>
       </div>
+      <div className="mb-4 space-y-2">
+        <nav className="flex flex-wrap items-center gap-1 text-sm">
+          <button className={`cursor-pointer hover:underline ${folderId ? 'text-brand-600' : 'font-semibold'}`} onClick={() => go(null)}>Todos os documentos</button>
+          {path.map((p, k) => (
+            <span key={p.id} className="flex items-center gap-1">
+              <span className="text-slate-400">›</span>
+              <button className={`cursor-pointer hover:underline ${k === path.length - 1 ? 'font-semibold' : 'text-brand-600'}`} onClick={() => go(p.id)}>{p.name}</button>
+            </span>
+          ))}
+          {can('documents.create') && <button className="ml-3 cursor-pointer text-xs text-brand-600 hover:underline" onClick={() => setNewFolder(true)}>+ Nova pasta{folderId ? ' aqui' : ''}</button>}
+        </nav>
+        <div className="flex flex-wrap gap-2">
+          {all.filter((x) => x.parentId === folderId).map((x) => (
+            <button key={x.id} onClick={() => go(x.id)} className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:border-brand-600 hover:bg-slate-50">
+              <FolderIcon className="h-4 w-4 text-amber-500" />{x.name}
+              {all.some((c) => c.parentId === x.id) && <span className="text-xs text-slate-400">{all.filter((c) => c.parentId === x.id).length}</span>}
+            </button>
+          ))}
+        </div>
+        {!folderId && <p className="text-xs text-slate-500">Na raiz aparecem todos os documentos; dentro de uma pasta, só os dessa pasta.</p>}
+      </div>
       <Alert>{list.error}</Alert>
       <Card>
-        <DocTable docs={list.data?.items} onOpen={setOpen} />
+        <DocTable docs={list.data?.items} onOpen={setOpen} folders={all} />
         {list.data && <Pagination {...list.data} onPage={setPage} />}
       </Card>
-      {uploading && <UploadModal categories={cats.data ?? []} onClose={() => setUploading(false)} onDone={(d) => { setUploading(false); list.reload(); setOpen(d.id); }} />}
+      {uploading && <UploadModal categories={cats.data ?? []} initial={{ folderId: folderId ?? '', categoryId: defaultCategory ?? '' }} onClose={() => setUploading(false)} onDone={(d) => { setUploading(false); list.reload(); setOpen(d.id); }} />}
+      {newFolder && <ConfirmModal title={folderId ? `Nova pasta em ${path.at(-1)!.name}` : 'Nova pasta'} label="Nome da pasta" required onClose={() => setNewFolder(false)}
+        onConfirm={async (name) => { await api('/documents/folders', { method: 'POST', body: { name, parentId: folderId } }); folders.reload(); }} />}
       {open && <DocModal id={open} categories={cats.data ?? []} onClose={() => { setOpen(null); setParams({}, { replace: true }); }} onChanged={list.reload} />}
     </>
   );
 }
 
-function DocTable({ docs, onOpen }: { docs?: Doc[]; onOpen: (id: string) => void }) {
+function DocTable({ docs, onOpen, folders = [] }: { docs?: Doc[]; onOpen: (id: string) => void; folders?: Folder[] }) {
   return (
     <Table head={['Documento', 'Categoria', 'Ligado a', 'Emissão', 'Validade', 'Versão']} empty={docs?.length === 0}>
       {docs?.map((d) => (
@@ -74,7 +116,7 @@ function DocTable({ docs, onOpen }: { docs?: Doc[]; onOpen: (id: string) => void
             <div className="font-medium">{d.title}</div>
             <div className="text-xs text-slate-500">{d.versions[0]?.filename}{d.tags.map((t) => <span key={t} className="ml-1"><Badge>{t}</Badge></span>)}</div>
           </Td>
-          <Td>{d.category.name}</Td>
+          <Td>{d.category.name}{d.folder && <div className="text-xs text-slate-500">{folders.length ? folderPath(folders, d.folder.id).map((x) => x.name).join(' › ') : d.folder.name}</div>}</Td>
           <Td className="text-slate-600">{d.links.map((l) => LINKABLE_ENTITIES[l.entity]).join(', ') || '-'}</Td>
           <Td>{d.issuedAt ? formatDate(d.issuedAt) : '-'}</Td>
           <Td><ExpiryBadge date={d.expiresAt} /></Td>
@@ -104,9 +146,16 @@ export function DocumentsPanel({ entity, entityId }: { entity: keyof typeof LINK
 }
 
 function MetaFields({ f, setF, categories }: { f: Meta; setF: (m: Meta) => void; categories: Cat[] }) {
+  const folders = useApi<Folder[]>('/documents/folders');
   return (
     <>
       <Field label="Título"><Input required value={f.title} onChange={(e) => setF({ ...f, title: e.target.value })} /></Field>
+      <Field label="Pasta">
+        <Select value={f.folderId} onChange={(e) => setF({ ...f, folderId: e.target.value })}>
+          <option value="">(sem pasta)</option>
+          {folderOptions(folders.data ?? []).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}
+        </Select>
+      </Field>
       <Field label="Categoria">
         <Select required value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}>
           <option value="">-</option>
@@ -122,12 +171,12 @@ function MetaFields({ f, setF, categories }: { f: Meta; setF: (m: Meta) => void;
     </>
   );
 }
-type Meta = { title: string; categoryId: string; issuedAt: string; expiresAt: string; tags: string; description: string };
-const metaBody = (f: Meta) => ({ ...f, issuedAt: f.issuedAt || null, expiresAt: f.expiresAt || null, tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean) });
+type Meta = { title: string; categoryId: string; folderId: string; issuedAt: string; expiresAt: string; tags: string; description: string };
+const metaBody = (f: Meta) => ({ ...f, folderId: f.folderId || null, issuedAt: f.issuedAt || null, expiresAt: f.expiresAt || null, tags: f.tags.split(',').map((t) => t.trim()).filter(Boolean) });
 
-function UploadModal({ categories, link, onClose, onDone }: { categories: Cat[]; link?: { entity: string; entityId: string }; onClose: () => void; onDone: (d: Doc) => void }) {
+function UploadModal({ categories, link, initial, onClose, onDone }: { categories: Cat[]; link?: { entity: string; entityId: string }; initial?: { folderId: string; categoryId: string }; onClose: () => void; onDone: (d: Doc) => void }) {
   const [file, setFile] = useState<File | null>(null);
-  const [f, setF] = useState<Meta>({ title: '', categoryId: '', issuedAt: '', expiresAt: '', tags: '', description: '' });
+  const [f, setF] = useState<Meta>({ title: '', categoryId: initial?.categoryId ?? '', folderId: initial?.folderId ?? '', issuedAt: '', expiresAt: '', tags: '', description: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const pick = (fl: File) => {
@@ -224,7 +273,7 @@ function DocModal({ id, categories, onClose, onChanged }: { id: string; categori
             ? <img src={preview.url} alt={d.title} className="max-h-80 w-full rounded border border-slate-200 object-contain" />
             : <iframe src={preview.url} title={d.title} className="h-80 w-full rounded border border-slate-200" />)}
           <div className="grid grid-cols-2 gap-3 text-sm">
-            <div><div className="text-xs text-slate-500">Categoria</div>{d.category.name}</div>
+            <div><div className="text-xs text-slate-500">Categoria{d.folder && ' · pasta'}</div>{d.category.name}{d.folder && ` · ${d.folder.name}`}</div>
             <div><div className="text-xs text-slate-500">Validade</div><ExpiryBadge date={d.expiresAt} /></div>
             <div><div className="text-xs text-slate-500">Emissão</div>{d.issuedAt ? formatDate(d.issuedAt) : '-'}</div>
             <div><div className="text-xs text-slate-500">Ligado a</div>{d.links.map((l) => LINKABLE_ENTITIES[l.entity]).join(', ') || '-'}</div>
@@ -248,7 +297,7 @@ function DocModal({ id, categories, onClose, onChanged }: { id: string; categori
                   Nova versão<input type="file" accept={ACCEPT} className="hidden" onChange={(e) => e.target.files?.[0] && newVersion(e.target.files[0])} />
                 </label>
               )}
-              {canEdit && <Button variant="secondary" onClick={() => setEditing({ title: d.title, categoryId: d.category.id, issuedAt: toDateInput(d.issuedAt), expiresAt: toDateInput(d.expiresAt), tags: d.tags.join(', '), description: d.description ?? '' })}>Editar</Button>}
+              {canEdit && <Button variant="secondary" onClick={() => setEditing({ title: d.title, categoryId: d.category.id, folderId: d.folder?.id ?? '', issuedAt: toDateInput(d.issuedAt), expiresAt: toDateInput(d.expiresAt), tags: d.tags.join(', '), description: d.description ?? '' })}>Editar</Button>}
             </div>
             {can('documents.delete') && <Button variant="danger" onClick={() => setDeleting(true)}>Eliminar</Button>}
           </div>

@@ -152,6 +152,25 @@ if (!(await prisma.documentCategory.count())) {
   await prisma.documentCategory.createMany({ data: cats.map(([name, roleIds]) => ({ name, roleIds })) });
 }
 
+// Pasta Jurídico (pedido do cliente): categoria só para Administrador/Gestor e árvore de pastas.
+if (!(await prisma.documentCategory.findUnique({ where: { name: 'Jurídico' } }))) {
+  const restricted = (await prisma.role.findMany({ where: { name: { in: ['Administrador', 'Gestor'] } } })).map((r) => r.id);
+  await prisma.documentCategory.create({ data: { name: 'Jurídico', roleIds: restricted } });
+}
+const property = ['Terreno', 'Casa', 'Armazém'];
+const folderTree: [string, string[]][] = [
+  ['Legalização de imóveis', property],
+  ['Imóveis legalizados', property],
+  ['Processos judiciais', ['Laboral', 'Comercial e contratual', 'Fiscal e administrativo', 'Societário', 'Cível e consumo']],
+];
+const folder = async (name: string, parentId: string | null) =>
+  (await prisma.documentFolder.findFirst({ where: { name, parentId } })) ?? prisma.documentFolder.create({ data: { name, parentId } });
+const legal = await folder('Jurídico', null);
+for (const [name, children] of folderTree) {
+  const parent = await folder(name, legal.id);
+  for (const child of children) await folder(child, parent.id);
+}
+
 if (!(await prisma.messageTemplate.count())) {
   await prisma.messageTemplate.createMany({
     data: [
@@ -171,6 +190,7 @@ if (!(await prisma.entryCategory.count())) {
     ],
   });
 }
+await prisma.entryCategory.upsert({ where: { name_type: { name: 'Investimentos', type: 'EXPENSE' } }, create: { name: 'Investimentos', type: 'EXPENSE' }, update: {} });
 
 // KPIs (CLAUDE.md §5.14) - activáveis no backoffice.
 const kpis: [string, string, string, boolean][] = [
@@ -190,4 +210,3 @@ for (const [key, name, unit, higher] of kpis) await prisma.kpiDefinition.upsert(
 
 console.log(`Seed concluído. Admin: ${username} (${email})`);
 await prisma.$disconnect();
-await prisma.entryCategory.upsert({ where: { name_type: { name: 'Investimentos', type: 'EXPENSE' } }, create: { name: 'Investimentos', type: 'EXPENSE' }, update: {} });
