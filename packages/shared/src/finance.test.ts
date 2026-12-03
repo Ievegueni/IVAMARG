@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeCommission, receivableStatus, type CommissionRule } from './finance';
+import { addPeriods, computeCommission, investmentSchedule, receivableStatus, type CommissionRule } from './finance';
 
 const rule = (r: Partial<CommissionRule>): CommissionRule => ({ id: Math.random().toString(), type: 'PERCENT', value: 2, base: 'INVOICED', userId: null, businessLineId: null, productModelId: null, ...r });
 
@@ -43,5 +43,30 @@ describe('estado de conta a receber', () => {
     expect(receivableStatus({ amount: 100, paid: 0, dueDate: null }, now)).toBe('OPEN');
     expect(receivableStatus({ amount: 100, paid: 40, dueDate: '2026-11-09' }, now)).toBe('OVERDUE');
     expect(receivableStatus({ amount: 100, paid: 0, dueDate: '2026-11-10' }, now)).toBe('OPEN'); // vence hoje
+  });
+});
+
+describe('investimentos e despesas fixas', () => {
+  const d = (s: string) => new Date(`${s}T00:00:00Z`);
+  it('datas: dia preso ao fim do mês sem acumular desvio', () => {
+    expect(addPeriods(d('2026-01-31'), 'MONTHLY', 1)).toEqual(d('2026-02-28'));
+    expect(addPeriods(d('2026-01-31'), 'MONTHLY', 2)).toEqual(d('2026-03-31'));
+    expect(addPeriods(d('2026-12-15'), 'MONTHLY', 1)).toEqual(d('2027-01-15'));
+    expect(addPeriods(d('2026-12-01'), 'WEEKLY', 2)).toEqual(d('2026-12-15'));
+    expect(addPeriods(d('2028-02-29'), 'YEARLY', 1)).toEqual(d('2029-02-28'));
+  });
+  it('sem juros: entrada + prestações iguais, soma = total', () => {
+    const s = investmentSchedule({ total: 1_000_000, downPayment: 100_000, interestRate: 0, installments: 3, date: d('2026-12-01'), firstDueDate: d('2027-01-10') });
+    expect(s.map((r) => r.amount)).toEqual([100_000, 300_000, 300_000, 300_000]);
+    expect(s[3].dueDate).toEqual(d('2027-03-10'));
+  });
+  it('com juros (12%/ano, 12 meses): prestação constante e juros totais', () => {
+    const s = investmentSchedule({ total: 1_200_000, downPayment: 0, interestRate: 12, installments: 12, date: d('2026-12-01'), firstDueDate: d('2027-01-01') });
+    expect(s).toHaveLength(12);
+    expect(s[0].amount).toBe(106_619);
+    expect(s[0].interest).toBe(12_000);
+    const paid = s.reduce((t, r) => t + r.amount, 0);
+    expect(paid - 1_200_000).toBe(s.reduce((t, r) => t + r.interest, 0));
+    expect(Math.abs(s[11].amount - 106_619)).toBeLessThan(10);
   });
 });

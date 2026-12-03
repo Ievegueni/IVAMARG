@@ -1,4 +1,4 @@
-import { COMMISSION_STATUS, formatDate, formatKz, PAYMENT_METHODS, RECEIVABLE_STATUS } from '@ivamarg/shared';
+import { COMMISSION_STATUS, EXPENSE_NATURE, formatDate, formatKz, PAYMENT_METHODS, RECEIVABLE_STATUS, RECURRENCE } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
@@ -9,6 +9,7 @@ import { api, toQuery } from '../../lib/api';
 import { errMsg, localDate, monthStartDate } from '../../lib/format';
 import { useBusinessLines, useUserOptions } from '../../lib/options';
 import { useApi, type Page } from '../../lib/useApi';
+import { Budget, Investments } from './PlanningTabs';
 
 type Rec = { id: string; clientId: string; clientName?: string; description: string; amount: number; paid: number; balance: number; dueDate: string | null; status: keyof typeof RECEIVABLE_STATUS; invoice: { number: string | null } | null };
 type RecDetail = Rec & { payments: { id: string; amount: number; method: keyof typeof PAYMENT_METHODS; paidAt: string; reference: string | null; cancelledAt: string | null }[] };
@@ -22,8 +23,11 @@ export function FinancePage() {
     ['receivables', 'Contas a receber'],
     can('finance.viewAll') && ['payables', 'Fornecedores e prestadores'],
     can('finance.viewAll') && ['entries', 'Receitas e despesas'],
+    (can('finance.viewAll') || can('finance.create')) && ['expenses', 'Despesas fixas e variáveis'],
+    can('finance.viewAll') && ['investments', 'Investimentos'],
+    can('finance.viewAll') && ['budget', 'Previsão anual'],
     ['commissions', 'Comissões'],
-  ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'entries' | 'commissions', string][]);
+  ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'entries' | 'expenses' | 'investments' | 'budget' | 'commissions', string][]);
   const [tab, setTab] = useState(tabs.find((t) => t[0] === params.get('tab'))?.[0] ?? (params.get('status') ? 'receivables' : tabs[0][0]));
   return (
     <>
@@ -33,13 +37,16 @@ export function FinancePage() {
       {tab === 'receivables' && <Receivables initialStatus={params.get('status') ?? 'OPEN_ALL'} />}
       {tab === 'payables' && <Payables />}
       {tab === 'entries' && <Entries pendingOnly={!!params.get('pendentes')} />}
+      {tab === 'expenses' && <Entries expenses pendingOnly={!!params.get('pendentes')} />}
+      {tab === 'investments' && <Investments />}
+      {tab === 'budget' && <Budget />}
       {tab === 'commissions' && <Commissions />}
     </>
   );
 }
 
 function FinanceDash() {
-  const r = useApi<{ openTotal: number; overdueTotal: number; aging: Record<string, number>; monthIncome: number; monthExpense: number; payablesOpen: number; payablesOverdue: number; commissions: Record<string, number>; topDebtors: { id: string; name: string; amount: number }[] }>('/finance/dashboard');
+  const r = useApi<{ yearTarget: number; yearIncome: number; openTotal: number; overdueTotal: number; aging: Record<string, number>; monthIncome: number; monthExpense: number; payablesOpen: number; payablesOverdue: number; commissions: Record<string, number>; topDebtors: { id: string; name: string; amount: number }[] }>('/finance/dashboard');
   if (r.error) return <Alert>{r.error}</Alert>;
   const d = r.data;
   if (!d) return <div className="text-slate-500">A carregar…</div>;
@@ -55,6 +62,15 @@ function FinanceDash() {
         {stat('Comissões por pagar', d.commissions.APPROVED ?? 0)}
         {stat('A pagar a fornecedores', d.payablesOpen)}
         {stat('Fornecedores em atraso', d.payablesOverdue, 'red')}
+        {d.yearTarget > 0 && stat(`Meta de receitas ${new Date().getFullYear()}`, d.yearTarget)}
+        {d.yearTarget > 0 && (
+          <Card className="p-4">
+            <div className="text-xs text-slate-500">Receitas do ano</div>
+            <div className="mt-1 text-xl font-semibold">{formatKz(d.yearIncome)}</div>
+            <div className="mt-2 h-1.5 rounded bg-slate-100"><div className="h-1.5 rounded bg-brand-600" style={{ width: `${Math.min(100, (d.yearIncome / d.yearTarget) * 100)}%` }} /></div>
+            <div className="mt-1 text-xs text-slate-500">{Math.round((d.yearIncome / d.yearTarget) * 100)}% da meta</div>
+          </Card>
+        )}
       </div>
       <div className="grid gap-6 lg:grid-cols-2">
         <Card className="p-4">
@@ -425,24 +441,27 @@ function PayableModal({ id, onClose, onChanged }: { id: string; onClose: () => v
   );
 }
 
-type Entry = { id: string; type: 'INCOME' | 'EXPENSE'; amount: number; date: string; description: string; paymentId: string | null; supplierPaymentId: string | null; salaryPaymentId: string | null; salaryLoanId: string | null; category: { name: string }; businessLineId: string | null; status: 'PENDING' | 'APPROVED' | 'REJECTED'; decisionNote: string | null };
+type Entry = { id: string; type: 'INCOME' | 'EXPENSE'; amount: number; date: string; description: string; nature: keyof typeof EXPENSE_NATURE | null; recurrence: keyof typeof RECURRENCE | null; recurringFromId: string | null; department: string | null; paymentId: string | null; supplierPaymentId: string | null; salaryPaymentId: string | null; salaryLoanId: string | null; category: { name: string }; businessLineId: string | null; status: 'PENDING' | 'APPROVED' | 'REJECTED'; decisionNote: string | null };
 const ENTRY_STATUS = { PENDING: 'Por aprovar', APPROVED: 'Aprovada', REJECTED: 'Rejeitada' } as const;
-function Entries({ pendingOnly }: { pendingOnly: boolean }) {
+/** Receitas e despesas; com `expenses`: só despesas (fixas/variáveis), pedidas por departamento e aprovadas pelo gestor. */
+function Entries({ pendingOnly, expenses }: { pendingOnly: boolean; expenses?: boolean }) {
   const { can } = useAuth();
   const lines = useBusinessLines();
   const cats = useApi<{ id: string; name: string; type: string; active: boolean }[]>('/finance/categories');
+  const departments = useApi<string[]>(expenses ? '/finance/departments' : null);
   const [page, setPage] = useState(1);
   const monthStart = monthStartDate();
-  const [f, setF] = useState(pendingOnly ? { type: 'EXPENSE', status: 'PENDING', from: '', to: '', businessLineId: '' } : { type: '', status: '', from: monthStart, to: localDate(), businessLineId: '' });
+  const blank = { nature: '', department: '' };
+  const [f, setF] = useState(pendingOnly ? { type: 'EXPENSE', status: 'PENDING', from: '', to: '', businessLineId: '', ...blank } : { type: expenses ? 'EXPENSE' : '', status: '', from: monthStart, to: localDate(), businessLineId: '', ...blank });
   const [rejecting, setRejecting] = useState<Entry | null>(null);
-  const list = useApi<Page<Entry> & { totals: { income: number; expense: number; net: number } }>(`/finance/entries${toQuery({ page, ...f, from: f.from && `${f.from}T00:00:00Z`, to: f.to && `${f.to}T00:00:00Z` })}`);
-  const [form, setForm] = useState({ type: 'EXPENSE', categoryId: '', amount: '', date: localDate(), description: '', businessLineId: '' });
+  const list = useApi<Page<Entry> & { totals: { income: number; expense: number; net: number; fixed: number; variable: number; pending: number } }>(`/finance/entries${toQuery({ page, ...f, from: f.from && `${f.from}T00:00:00Z`, to: f.to && `${f.to}T00:00:00Z` })}`);
+  const [form, setForm] = useState({ type: 'EXPENSE', categoryId: '', amount: '', date: localDate(), description: '', businessLineId: '', nature: 'VARIABLE', recurrence: 'MONTHLY', department: '' });
   const [error, setError] = useState('');
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
   const add = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api('/finance/entries', { method: 'POST', body: form });
+      await api('/finance/entries', { method: 'POST', body: { ...form, recurrence: form.nature === 'FIXED' ? form.recurrence : null } });
       setForm({ ...form, amount: '', description: '' });
       setError(form.type === 'EXPENSE' && !can('finance.approve') ? 'Despesa registada: fica por aprovar e só conta nos totais depois de aprovada.' : '');
       list.reload();
@@ -453,13 +472,28 @@ function Entries({ pendingOnly }: { pendingOnly: boolean }) {
   return (
     <div className="space-y-4">
       <div className="grid gap-3 sm:grid-cols-5">
-        <Select value={f.type} onChange={set('type')}><option value="">Receitas e despesas</option><option value="INCOME">Receitas</option><option value="EXPENSE">Despesas</option></Select>
+        {expenses ? (
+          <>
+            <Select value={f.nature} onChange={set('nature')}><option value="">Fixas e variáveis</option>{Object.entries(EXPENSE_NATURE).map(([k, v]) => <option key={k} value={k}>{v}s</option>)}</Select>
+            <Select value={f.department} onChange={set('department')}><option value="">Todos os departamentos</option>{departments.data?.map((d) => <option key={d}>{d}</option>)}</Select>
+          </>
+        ) : (
+          <Select value={f.type} onChange={set('type')}><option value="">Receitas e despesas</option><option value="INCOME">Receitas</option><option value="EXPENSE">Despesas</option></Select>
+        )}
         <Select value={f.status} onChange={set('status')}><option value="">Todos os estados</option>{Object.entries(ENTRY_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
         <Input type="date" value={f.from} onChange={set('from')} />
         <Input type="date" value={f.to} onChange={set('to')} />
-        <Select value={f.businessLineId} onChange={set('businessLineId')}><option value="">Todas as linhas</option>{lines.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select>
+        {!expenses && <Select value={f.businessLineId} onChange={set('businessLineId')}><option value="">Todas as linhas</option>{lines.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select>}
       </div>
-      {list.data && (
+      {list.data && expenses && (
+        <div className="grid gap-4 sm:grid-cols-4">
+          <Card className="p-4"><div className="text-xs text-slate-500">Fixas (aprovadas)</div><div className="text-xl font-semibold">{formatKz(list.data.totals.fixed)}</div></Card>
+          <Card className="p-4"><div className="text-xs text-slate-500">Variáveis (aprovadas)</div><div className="text-xl font-semibold">{formatKz(list.data.totals.variable)}</div></Card>
+          <Card className="p-4"><div className="text-xs text-slate-500">Total aprovado</div><div className="text-xl font-semibold">{formatKz(list.data.totals.expense)}</div></Card>
+          <Card className="p-4"><div className="text-xs text-slate-500">Pedidos por aprovar</div><div className={`text-xl font-semibold ${list.data.totals.pending ? 'text-amber-700' : ''}`}>{formatKz(list.data.totals.pending)}</div></Card>
+        </div>
+      )}
+      {list.data && !expenses && (
         <div className="grid gap-4 sm:grid-cols-3">
           <Card className="p-4"><div className="text-xs text-slate-500">Receitas</div><div className="text-xl font-semibold">{formatKz(list.data.totals.income)}</div></Card>
           <Card className="p-4"><div className="text-xs text-slate-500">Despesas (aprovadas)</div><div className="text-xl font-semibold">{formatKz(list.data.totals.expense)}</div></Card>
@@ -468,24 +502,35 @@ function Entries({ pendingOnly }: { pendingOnly: boolean }) {
       )}
       {can('finance.create') && (
         <Card className="p-4">
+          {expenses && <h3 className="mb-3 text-sm font-semibold">{can('finance.approve') ? 'Registar despesa' : 'Pedido de despesa (fica por aprovar pelo gestor)'}</h3>}
           <form onSubmit={add} className="grid items-end gap-3 sm:grid-cols-3 lg:grid-cols-7">
-            <Field label="Tipo"><Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, categoryId: '' })}><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option></Select></Field>
+            {expenses ? (
+              <>
+                <Field label="Natureza"><Select value={form.nature} onChange={(e) => setForm({ ...form, nature: e.target.value })}>{Object.entries(EXPENSE_NATURE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+                {form.nature === 'FIXED' && <Field label="Repete"><Select value={form.recurrence} onChange={(e) => setForm({ ...form, recurrence: e.target.value })}>{Object.entries(RECURRENCE).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>}
+                <Field label="Departamento"><Select value={form.department} onChange={(e) => setForm({ ...form, department: e.target.value })}><option value="">-</option>{departments.data?.map((d) => <option key={d}>{d}</option>)}</Select></Field>
+              </>
+            ) : (
+              <Field label="Tipo"><Select value={form.type} onChange={(e) => setForm({ ...form, type: e.target.value, categoryId: '' })}><option value="EXPENSE">Despesa</option><option value="INCOME">Receita</option></Select></Field>
+            )}
             <Field label="Categoria"><Select required value={form.categoryId} onChange={(e) => setForm({ ...form, categoryId: e.target.value })}><option value="">-</option>{cats.data?.filter((c) => c.type === form.type && c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
             <Field label="Valor (Kz)"><Input type="number" min={1} step={1} required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} /></Field>
             <Field label="Data"><Input type="date" required value={form.date} onChange={(e) => setForm({ ...form, date: e.target.value })} /></Field>
-            <Field label="Linha"><Select value={form.businessLineId} onChange={(e) => setForm({ ...form, businessLineId: e.target.value })}><option value="">-</option>{lines.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></Field>
+            {!expenses && <Field label="Linha"><Select value={form.businessLineId} onChange={(e) => setForm({ ...form, businessLineId: e.target.value })}><option value="">-</option>{lines.data?.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}</Select></Field>}
             <Field label="Descrição"><Input required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} /></Field>
             <Button type="submit">Registar</Button>
           </form>
+          {expenses && form.nature === 'FIXED' && <p className="mt-2 text-xs text-slate-500">Depois de aprovada, a plataforma cria sozinha o pedido de cada período ({RECURRENCE[form.recurrence as keyof typeof RECURRENCE].toLowerCase()}), para aprovar.</p>}
           <div className="mt-2"><Alert>{error}</Alert></div>
         </Card>
       )}
       <Card>
-        <Table head={['Data', 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Estado', '']} empty={list.data?.items.length === 0}>
+        <Table head={['Data', expenses ? 'Natureza' : 'Tipo', 'Categoria', 'Descrição', 'Valor', 'Estado', '']} empty={list.data?.items.length === 0}>
           {list.data?.items.map((e) => (
             <tr key={e.id} className={e.status === 'REJECTED' ? 'text-slate-400' : ''}>
-              <Td>{formatDate(e.date)}</Td><Td>{e.type === 'INCOME' ? <Badge tone="green">Receita</Badge> : <Badge tone="red">Despesa</Badge>}</Td>
-              <Td>{e.category.name}</Td><Td>{e.description}{(e.paymentId || e.supplierPaymentId || e.salaryPaymentId || e.salaryLoanId) && <span className="ml-1 text-xs text-slate-400">(automático)</span>}{e.decisionNote && <div className="text-xs text-slate-500">{e.decisionNote}</div>}</Td>
+              <Td>{formatDate(e.date)}</Td>
+              <Td>{expenses ? <>{e.nature ? EXPENSE_NATURE[e.nature] : '-'}{e.recurrence && <div className="text-xs text-slate-500">{RECURRENCE[e.recurrence]}</div>}{e.recurringFromId && <div className="text-xs text-slate-400">repetição</div>}</> : e.type === 'INCOME' ? <Badge tone="green">Receita</Badge> : <Badge tone="red">Despesa</Badge>}</Td>
+              <Td>{e.category.name}{e.department && <div className="text-xs text-slate-500">{e.department}</div>}</Td><Td>{e.description}{(e.paymentId || e.supplierPaymentId || e.salaryPaymentId || e.salaryLoanId) && <span className="ml-1 text-xs text-slate-400">(automático)</span>}{e.decisionNote && <div className="text-xs text-slate-500">{e.decisionNote}</div>}</Td>
               <Td className="text-right">{formatKz(e.amount)}</Td>
               <Td>{e.status !== 'APPROVED' && <Badge tone={e.status === 'PENDING' ? 'amber' : 'red'}>{ENTRY_STATUS[e.status]}</Badge>}</Td>
               <Td className="whitespace-nowrap">

@@ -676,7 +676,7 @@ model StockMovement {
 }
 
 model Supplier {
-  id          String     @id @default(cuid())
+  id          String       @id @default(cuid())
   name        String
   nif         String?
   phone       String?
@@ -686,8 +686,9 @@ model Supplier {
   purchases   Purchase[]
   stageLogs   StageLog[]
   payables    Payable[]
-  createdAt   DateTime   @default(now())
-  updatedAt   DateTime   @updatedAt
+  investments Investment[]
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
   createdById String?
   deletedAt   DateTime?
 }
@@ -1329,12 +1330,13 @@ model Payment {
 }
 
 model EntryCategory {
-  id       String           @id @default(cuid())
-  name     String
-  type     String // INCOME | EXPENSE
-  active   Boolean          @default(true)
-  entries  FinancialEntry[]
-  payables Payable[]
+  id          String           @id @default(cuid())
+  name        String
+  type        String // INCOME | EXPENSE
+  active      Boolean          @default(true)
+  entries     FinancialEntry[]
+  payables    Payable[]
+  investments Investment[]
 
   @@unique([name, type])
 }
@@ -1360,11 +1362,16 @@ model FinancialEntry {
   decidedById       String?
   decidedAt         DateTime?
   decisionNote      String?
+  nature            String? // despesas: FIXED | VARIABLE
+  recurrence        String? // despesas fixas: WEEKLY | MONTHLY | YEARLY (a original gera as seguintes)
+  recurringFromId   String? // despesa fixa original de que esta é repetição
+  department        String? // departamento que pediu (Employee.department)
   createdAt         DateTime      @default(now())
   updatedAt         DateTime      @updatedAt
   createdById       String?
   deletedAt         DateTime?
 
+  @@unique([recurringFromId, date])
   @@index([type, date])
   @@index([entity, entityId])
 }
@@ -1682,6 +1689,8 @@ model Payable {
   entity         String? // centro de custo, como em FinancialEntry
   entityId       String?
   payments       SupplierPayment[]
+  investmentId   String? // entrada/prestação de um investimento
+  investment     Investment?       @relation(fields: [investmentId], references: [id])
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   createdById    String?
@@ -1720,4 +1729,44 @@ model SalaryPayment {
   cancelledAt DateTime?
 
   @@index([payslipId])
+}
+
+/// Investimento (bem móvel/imóvel): entrada + prestações mensais com juros. Confirmar cria uma Payable por pagamento.
+model Investment {
+  id             String        @id @default(cuid())
+  number         String        @unique // INV-AAAA-0001
+  description    String
+  kind           String // MOVABLE | IMMOVABLE
+  supplierId     String
+  supplier       Supplier      @relation(fields: [supplierId], references: [id])
+  categoryId     String
+  category       EntryCategory @relation(fields: [categoryId], references: [id])
+  total          Int // valor do bem (Kz)
+  downPayment    Int           @default(0)
+  interestRate   Decimal       @default(0) @db.Decimal(6, 3) // % ao ano
+  installments   Int // 1..60
+  date           DateTime      @db.Date // aquisição (entrada)
+  firstDueDate   DateTime      @db.Date
+  businessLineId String?
+  status         String        @default("PLANNED") // PLANNED | ACTIVE (pago = todas as prestações pagas)
+  notes          String?
+  payables       Payable[]
+  createdById    String?
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  deletedAt      DateTime?
+
+  @@index([date])
+}
+
+/// Previsão anual / meta mensal. INCOME: refId = linha de negócio; EXPENSE: refId = categoria de despesa.
+model BudgetLine {
+  id        String   @id @default(cuid())
+  year      Int
+  type      String // INCOME | EXPENSE
+  refId     String
+  months    Int[] // 12 valores (Kz), Jan..Dez
+  updatedAt DateTime @updatedAt
+
+  @@unique([year, type, refId])
 }

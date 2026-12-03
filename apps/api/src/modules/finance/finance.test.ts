@@ -6,6 +6,7 @@ import { env } from '../../lib/env';
 import { prisma } from '../../lib/prisma';
 import { processVendus } from '../invoices/service';
 import { processReport } from '../reports/routes';
+import { generateRecurringExpenses } from './planning';
 import { calculateCommissions, overdueAlert, payablesAlert } from './service';
 
 let app: FastifyInstance;
@@ -184,5 +185,71 @@ describe('fornecedores e prestadores: compras e dívidas', () => {
     expect((await fin.call('POST', `/finance/entries/${e.id}/decision`, { status: 'REJECTED', note: 'x' })).body.error.code).toBe('INVALID_STATE');
     // Quem aprova lança já aprovado.
     expect((await fin.call('POST', '/finance/entries', { type: 'EXPENSE', categoryId: cat.id, amount: 5000, date, description: 'Água' })).body.status).toBe('APPROVED');
+  });
+});
+
+describe('despesas fixas, investimentos e previsão anual', () => {
+  it('pedido do departamento: vê só os seus; despesa fixa aprovada repete-se como pedido por aprovar', async () => {
+    await prisma.role.create({ data: { name: `Chefe ${run}`, permissions: ['finance.view', 'finance.create'] } });
+    const chefe = await userClient(app, `Chefe ${run}`);
+    const cat = await prisma.entryCategory.findFirstOrThrow({ where: { type: 'EXPENSE', name: 'Rendas' } });
+    expect((await chefe.call('POST', '/finance/entries', { type: 'INCOME', categoryId: cat.id, amount: 1, date: '2026-01-01', description: 'Receita' })).status).toBe(403);
+    const e = (await chefe.call('POST', '/finance/entries', { type: 'EXPENSE', categoryId: cat.id, amount: 250_000, date: '2026-01-31', description: `Renda armazém ${run}`, nature: 'FIXED', recurrence: 'MONTHLY', department: 'Produção' })).body;
+    expect(e).toMatchObject({ status: 'PENDING', nature: 'FIXED', recurrence: 'MONTHLY', department: 'Produção' });
+    const mine = (await chefe.call('GET', '/finance/entries?pageSize=100')).body;
+    expect(mine.items.every((x: { createdById: string }) => x.createdById === chefe.user.id)).toBe(true);
+
+    // Pendente não repete; aprovada gera Fev (28) e Mar (31); correr de novo não duplica.
+    await generateRecurringExpenses(new Date('2026-03-31T00:00:00Z'));
+    expect(await prisma.financialEntry.count({ where: { recurringFromId: e.id } })).toBe(0);
+    await fin.call('POST', `/finance/entries/${e.id}/decision`, { status: 'APPROVED' });
+    await generateRecurringExpenses(new Date('2026-03-31T00:00:00Z'));
+    await generateRecurringExpenses(new Date('2026-03-31T00:00:00Z'));
+    const reps = await prisma.financialEntry.findMany({ where: { recurringFromId: e.id }, orderBy: { date: 'asc' } });
+    expect(reps.map((r) => [r.date.toISOString().slice(0, 10), r.status, r.department])).toEqual([['2026-02-28', 'PENDING', 'Produção'], ['2026-03-31', 'PENDING', 'Produção']]);
+    const t = (await fin.call('GET', `/finance/entries?nature=FIXED&department=Produção&from=2026-01-01&to=2026-03-31`)).body.totals;
+    expect(t.fixed).toBeGreaterThanOrEqual(250_000);
+    expect(t.pending).toBeGreaterThanOrEqual(500_000);
+  });
+
+  it('investimento: plano com juros → confirmar cria entrada + prestações a pagar; plano anual', async () => {
+    const s = (await fin.call('POST', '/finance/suppliers', { name: `Stand Auto ${run}` })).body;
+    const cat = await prisma.entryCategory.findFirstOrThrow({ where: { type: 'EXPENSE', name: 'Investimentos' } });
+    const body = { description: 'Viatura de carga', kind: 'MOVABLE', supplierId: s.id, categoryId: cat.id, total: 12_200_000, downPayment: 200_000, interestRate: 12, installments: 12, date: '2027-03-01', firstDueDate: '2027-04-05' };
+    expect((await fin.call('POST', '/finance/investments', { ...body, installments: 61 })).status).toBe(400);
+    const inv = (await fin.call('POST', '/finance/investments', body)).body;
+    expect(inv).toMatchObject({ status: 'PLANNED', number: expect.stringMatching(/^INV-\d{4}-\d{4}$/) });
+    expect(inv.schedule).toHaveLength(13);
+    expect(inv.toPay).toBe(12_200_000 + inv.interest);
+    expect(inv.interest).toBeGreaterThan(0);
+
+    const planned = (await fin.call('GET', '/finance/investment-plan?year=2027')).body.rows.find((r: { id: string }) => r.id === inv.id);
+    expect(planned.months[2]).toBe(200_000); // entrada em Março
+    expect(planned.year).toBe(inv.schedule.filter((r: { dueDate: string }) => r.dueDate.startsWith('2027')).reduce((t: number, r: { amount: number }) => t + r.amount, 0));
+
+    expect((await fin.call('POST', `/finance/investments/${inv.id}/confirm`)).body.payables).toBe(13);
+    expect((await fin.call('POST', `/finance/investments/${inv.id}/confirm`)).status).toBe(409);
+    const d = await fin.call('GET', `/finance/investments/${inv.id}`);
+    expect(d.body.status).toBe('ACTIVE');
+    const first = d.body.schedule[0];
+    expect(first).toMatchObject({ n: 0, amount: 200_000 });
+    expect((await fin.call('DELETE', `/finance/payables/${first.payableId}`)).body.error.code).toBe('INVESTMENT');
+    await fin.call('POST', `/finance/payables/${first.payableId}/payments`, { amount: 200_000, method: 'TRANSFER', paidAt: '2027-03-01' });
+    expect((await fin.call('GET', `/finance/investments/${inv.id}`)).body).toMatchObject({ paid: 200_000, balance: inv.toPay - 200_000 });
+    expect((await fin.call('DELETE', `/finance/investments/${inv.id}`)).body.error.code).toBe('HAS_PAYMENTS');
+  });
+
+  it('previsão anual: metas por linha e despesas por categoria vs real; relatório', async () => {
+    const year = 3000 + Math.floor(Math.random() * 5000);
+    const lineId = (await prisma.businessLine.findFirstOrThrow({ where: { active: true } })).id;
+    expect((await comercial.call('PUT', '/finance/budget', { year, type: 'INCOME', refId: lineId, months: Array(12).fill(1) })).status).toBe(403);
+    expect((await fin.call('PUT', '/finance/budget', { year, type: 'INCOME', refId: lineId, months: [100_000, ...Array(11).fill(0)] })).status).toBe(200);
+    const cat = await prisma.entryCategory.findFirstOrThrow({ where: { type: 'INCOME', name: 'Outras receitas' } });
+    await fin.call('POST', '/finance/entries', { type: 'INCOME', categoryId: cat.id, amount: 60_000, date: `${year}-01-15`, description: 'Venda', businessLineId: lineId });
+    const b = (await fin.call('GET', `/finance/budget?year=${year}&type=INCOME`)).body.rows.find((r: { refId: string }) => r.refId === lineId);
+    expect(b.months[0]).toBe(100_000);
+    expect(b.actual[0]).toBe(60_000);
+    const r = (await fin.call('GET', `/reports/data/budget?from=${year}-01-01T00:00:00Z&to=${year}-12-31T00:00:00Z`)).body;
+    expect(r.sections[0].rows.find((x: { planned: number }) => x.planned === 100_000)).toMatchObject({ actual: 60_000, pct: 60 });
   });
 });

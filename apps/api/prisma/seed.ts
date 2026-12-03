@@ -190,3 +190,4 @@ for (const [key, name, unit, higher] of kpis) await prisma.kpiDefinition.upsert(
 
 console.log(`Seed concluído. Admin: ${username} (${email})`);
 await prisma.$disconnect();
+await prisma.entryCategory.upsert({ where: { name_type: { name: 'Investimentos', type: 'EXPENSE' } }, create: { name: 'Investimentos', type: 'EXPENSE' }, update: {} });

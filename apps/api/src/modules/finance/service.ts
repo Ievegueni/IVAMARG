@@ -162,6 +162,7 @@ export async function cancelSupplierPayment(ctx: Ctx, id: string) {
 export async function deletePayable(ctx: Ctx, id: string) {
   const p = await getPayable(id);
   if (p.payments.some((x) => !x.cancelledAt)) throw new AppError(409, 'HAS_PAYMENTS', 'Anule primeiro os pagamentos desta dívida');
+  if (p.investmentId) throw new AppError(409, 'INVESTMENT', 'Prestação de um investimento: elimine o investimento (separador Investimentos)');
   await prisma.payable.update({ where: { id }, data: { deletedAt: new Date() } });
   await audit(ctx, { entity: 'Payable', entityId: id, action: 'delete', before: p });
 }

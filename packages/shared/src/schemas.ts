@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AUTOMATION_RECIPIENT, AUTOMATION_TRIGGERS, CHANNELS, CONVERSATION_STATUS } from './communication';
-import { COMMISSION_BASE, COMMISSION_TYPE, PAYMENT_METHODS } from './finance';
+import { COMMISSION_BASE, COMMISSION_TYPE, EXPENSE_NATURE, INVESTMENT_KIND, PAYMENT_METHODS, RECURRENCE } from './finance';
 import { CONTRACT_STATUS, INTERACTION_TYPES, LEAD_SOURCES, ORDER_STATUS, PERIODICITY, PRIORITY } from './commercial';
 import { ALL_PERMISSIONS } from './permissions';
 import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, LEAVE_TYPES } from './hr';
@@ -452,6 +452,33 @@ export const entrySchema = z.object({
   entity: z.enum(['Order', 'Project', 'Borehole', 'Contract']).optional().nullable(),
   entityId: z.string().optional().nullable(),
   supplierId: z.string().optional().nullable().transform((v) => v || null),
+  // Despesas: fixa (com periodicidade, repetida automaticamente) ou variável; departamento que pede.
+  nature: z.enum(keys(EXPENSE_NATURE)).optional().nullable(),
+  recurrence: z.enum(keys(RECURRENCE)).optional().nullable().transform((v) => v || null),
+  department: optText,
+});
+export const investmentSchema = z
+  .object({
+    description: z.string().trim().min(2, 'Descrição obrigatória'),
+    kind: z.enum(keys(INVESTMENT_KIND)),
+    supplierId: z.string().min(1, 'Fornecedor obrigatório'),
+    categoryId: z.string().min(1, 'Categoria obrigatória'),
+    total: z.coerce.number().int('Kz inteiros').positive('Valor > 0'),
+    downPayment: z.coerce.number().int('Kz inteiros').min(0).default(0),
+    interestRate: z.coerce.number().min(0).max(100).default(0),
+    installments: z.coerce.number().int().min(1, 'Mínimo 1 prestação').max(60, 'Máximo 60 prestações (5 anos)'),
+    date: z.coerce.date(),
+    firstDueDate: z.coerce.date(),
+    businessLineId: z.string().optional().nullable().transform((v) => v || null),
+    notes: optText,
+  })
+  .refine((v) => v.downPayment <= v.total, { message: 'A entrada não pode ser maior que o valor total', path: ['downPayment'] })
+  .refine((v) => v.firstDueDate >= v.date, { message: 'A 1.ª prestação não pode ser antes da aquisição', path: ['firstDueDate'] });
+export const budgetLineSchema = z.object({
+  year: z.coerce.number().int().min(2000).max(9999),
+  type: z.enum(['INCOME', 'EXPENSE']),
+  refId: z.string().min(1),
+  months: z.array(z.coerce.number().int().min(0)).length(12),
 });
 export const commissionRuleSchema = z.object({
   name: z.string().trim().min(2),

@@ -1,5 +1,6 @@
 import { ASSET_STATUS, formatDate, receivableStatus, STOCK_CATEGORY } from '@ivamarg/shared';
 import { prisma } from '../../lib/prisma';
+import { budget, investmentPlan } from '../finance/planning';
 import { D } from '../stock/core';
 
 // Dados dos relatórios e KPIs. Cada relatório = secções com colunas tipadas (render para ecrã, PDF e Excel).
@@ -158,6 +159,31 @@ async function clientsReport(f: Filters): Promise<ReportData> {
       rows,
       totals: { invoiced: sumBy(rows, (r) => r.invoiced), open: sumBy(rows, (r) => r.open), overdue: sumBy(rows, (r) => r.overdue) },
     }],
+  };
+}
+
+/** Previsão anual (ano da data inicial): receitas por linha (metas) e despesas por categoria, previsto vs real; plano de investimento. */
+async function budgetReport(f: Filters): Promise<ReportData> {
+  const year = new Date(f.from.getTime() + 3600_000).getUTCFullYear(); // Luanda (UTC+1)
+  const [inc, exp, inv] = await Promise.all([budget(year, 'INCOME'), budget(year, 'EXPENSE'), investmentPlan(year)]);
+  const cols = [{ key: 'name', label: 'Rubrica', type: 'text' as const }, { key: 'planned', label: 'Previsto', type: 'kz' as const }, { key: 'actual', label: 'Real', type: 'kz' as const }, { key: 'pct', label: 'Realizado', type: 'pct' as const }];
+  const section = (title: string, rows: Awaited<ReturnType<typeof budget>>['rows']) => {
+    const r = rows.map((x) => ({ name: x.name, planned: sumBy(x.months, (v) => v), actual: sumBy(x.actual, (v) => v) })).filter((x) => x.planned || x.actual);
+    return { title, columns: cols, rows: r.map((x) => ({ ...x, pct: pct(x.actual, x.planned) })), totals: { planned: sumBy(r, (x) => x.planned), actual: sumBy(r, (x) => x.actual) } };
+  };
+  return {
+    title: `Previsão anual ${year}`,
+    subtitle: 'Previsto (backoffice Financeiro → Previsão anual) vs real (movimentos aprovados)',
+    sections: [
+      section('Receitas por linha de negócio (metas)', inc.rows),
+      section('Despesas por categoria', exp.rows),
+      {
+        title: 'Plano anual de investimento',
+        columns: [{ key: 'number', label: 'N.º', type: 'text' }, { key: 'description', label: 'Investimento', type: 'text' }, { key: 'supplier', label: 'Fornecedor', type: 'text' }, { key: 'total', label: 'Valor do bem', type: 'kz' }, { key: 'year', label: `A pagar em ${year}`, type: 'kz' }],
+        rows: inv.rows.map(({ months: _m, status: _s, id: _i, ...r }) => r),
+        totals: { year: sumBy(inv.rows, (r) => r.year) },
+      },
+    ],
   };
 }
 
@@ -351,6 +377,7 @@ export const REPORTS = {
   assets: { label: 'Bens da empresa', build: assetsReport },
   performance: { label: 'Desempenho (KPIs)', build: performanceReport },
   finance: { label: 'Financeiro', build: financeReport },
+  budget: { label: 'Previsão anual e investimentos', build: budgetReport },
   commissions: { label: 'Comissões', build: commissionsReport },
 } as const;
 export type ReportType = keyof typeof REPORTS;

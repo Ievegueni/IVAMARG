@@ -14,6 +14,7 @@ export async function scheduleAlerts() {
   await q.upsertJobScheduler('documents-expiry', { pattern: '10 7 * * *', tz: TIMEZONE }, { name: 'documents-expiry' });
   await q.upsertJobScheduler('task-reminders', { pattern: '0 7,13 * * *', tz: TIMEZONE }, { name: 'task-reminders' });
   await q.upsertJobScheduler('payments-overdue', { pattern: '20 7 * * *', tz: TIMEZONE }, { name: 'payments-overdue' });
+  await q.upsertJobScheduler('recurring-expenses', { pattern: '50 6 * * *', tz: TIMEZONE }, { name: 'recurring-expenses' });
   await q.upsertJobScheduler('birthdays', { pattern: '0 8 * * *', tz: TIMEZONE }, { name: 'birthdays' });
 }
 
@@ -105,5 +106,6 @@ export async function processAlerts(job: Job) {
     const [fin, hr] = await Promise.all([import('../modules/finance/service'), import('../modules/hr/alerts')]);
     return { receivables: await fin.overdueAlert(), payables: await fin.payablesAlert(todayLuanda()), salaries: await hr.salaryAlert(todayLuanda()) };
   }
+  if (job.name === 'recurring-expenses') return (await import('../modules/finance/planning')).generateRecurringExpenses(todayLuanda());
   if (job.name === 'birthdays') return (await import('../modules/hr/alerts')).birthdayGreetings(todayLuanda());
 }

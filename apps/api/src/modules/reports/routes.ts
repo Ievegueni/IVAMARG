@@ -36,6 +36,7 @@ function scoped(u: PublicUser, type: ReportType, f: Filters): Filters {
     inventory: hasPermission(u, 'stock.view') && hasPermission(u, 'reports.view'),
     assets: hasPermission(u, 'stock.view') && hasPermission(u, 'reports.view'),
     finance: hasPermission(u, 'finance.viewAll'),
+    budget: hasPermission(u, 'finance.viewAll'),
   };
   if (!need[type]) throw forbidden();
   const ownOnly = ['sales', 'clients', 'performance', 'commissions'].includes(type) && !all && !(type === 'commissions' && hasPermission(u, 'finance.viewAll'));
