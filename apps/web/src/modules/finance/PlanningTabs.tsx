@@ -229,7 +229,7 @@ function BudgetGrid({ year, type }: { year: number; type: 'INCOME' | 'EXPENSE' }
               <Td className="min-w-40 font-medium">{row.name}{editable && row.refId && <button type="button" className="ml-2 cursor-pointer text-xs font-normal text-brand-600 hover:underline" onClick={() => fill(row)}>Repetir</button>}</Td>
               {row.months.map((v, m) => (
                 <Td key={m} className="p-1">
-                  {editable && row.refId ? <Input type="number" min={0} step={1} className="w-28 px-2 text-right" value={v || ''} placeholder="0" onChange={(e) => setCell(row, m, e.target.value)} /> : <div className="text-right">{v ? formatKz(v) : '-'}</div>}
+                  {editable && row.refId ? <div className="w-36"><Input type="number" min={0} step={1} className="px-2 text-right" value={v || ''} placeholder="0" onChange={(e) => setCell(row, m, e.target.value)} /></div> : <div className="text-right">{v ? formatKz(v) : '-'}</div>}
                   <div className={`mt-0.5 text-right text-xs ${row.actual[m] > v && v && type === 'EXPENSE' ? 'text-red-700' : 'text-slate-500'}`}>{row.actual[m] ? formatKz(row.actual[m]) : ''}</div>
                 </Td>
               ))}
