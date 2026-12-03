@@ -788,6 +788,11 @@ model ProductModel {
   reference     String                @unique
   name          String
   basePrice     Int                   @default(0)
+  costPrice     Int                   @default(0) // preço do fornecedor / custo de referência (Kz)
+  category      String? // Hospitalar, Hotelaria, Segurança… (texto livre)
+  brand         String?
+  unit          String                @default("un")
+  vatRate       Int                   @default(14) // taxa de IVA em %
   description   String?
   photos        String[] // data URLs (até haver Cloudinary)
   active        Boolean               @default(true)

@@ -9,12 +9,17 @@ import { errMsg } from '../../lib/format';
 import { useAppSettings, useStages } from '../../lib/options';
 import { useApi, type Page } from '../../lib/useApi';
 
-type Row = { id: string; reference: string; name: string; basePrice: number; active: boolean; photos: string[]; _count: { bom: number } };
+type Row = { id: string; reference: string; name: string; basePrice: number; costPrice: number; category: string | null; brand: string | null; active: boolean; photos: string[]; _count: { bom: number } };
 type Model = {
   id: string;
   reference: string;
   name: string;
   basePrice: number;
+  costPrice: number;
+  category: string | null;
+  brand: string | null;
+  unit: string;
+  vatRate: number;
   description: string | null;
   photos: string[];
   active: boolean;
@@ -27,20 +32,30 @@ export function CatalogPage() {
   const navigate = useNavigate();
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState('');
-  const list = useApi<Page<Row>>(`/catalog${toQuery({ page, search })}`);
+  const [category, setCategory] = useState('');
+  const list = useApi<Page<Row>>(`/catalog${toQuery({ page, search, category })}`);
+  const cats = useCategories();
   return (
     <>
       <PageHeader title="Catálogo de modelos" actions={can('production.create') && <Link to="/catalogo/novo"><Button>Novo modelo</Button></Link>} />
-      <Input className="mb-4 max-w-sm" placeholder="Referência ou nome…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+      <div className="mb-4 flex flex-wrap gap-3">
+        <Input className="max-w-sm" placeholder="Referência ou nome…" value={search} onChange={(e) => { setSearch(e.target.value); setPage(1); }} />
+        <Select className="max-w-xs" value={category} onChange={(e) => { setCategory(e.target.value); setPage(1); }}>
+          <option value="">Todas as categorias</option>
+          {cats.data?.map((c) => <option key={c.category ?? '-'} value={c.category ?? '-'}>{c.category ?? 'Sem categoria'} ({c.count})</option>)}
+        </Select>
+      </div>
       <Alert>{list.error}</Alert>
       <Card>
-        <Table head={['', 'Referência', 'Modelo', 'Preço base', 'Ficha técnica']} empty={list.data?.items.length === 0}>
+        <Table head={['', 'Referência', 'Modelo', 'Categoria', 'Preço base', 'Custo', 'Ficha técnica']} empty={list.data?.items.length === 0}>
           {list.data?.items.map((m) => (
             <tr key={m.id} className={`cursor-pointer hover:bg-slate-50 ${m.active ? '' : 'opacity-50'}`} onClick={() => navigate(`/catalogo/${m.id}`)}>
               <Td className="w-14">{m.photos[0] ? <img src={m.photos[0]} alt="" className="h-10 w-10 rounded object-cover" /> : <div className="h-10 w-10 rounded bg-slate-100" />}</Td>
               <Td className="font-mono text-xs">{m.reference}</Td>
-              <Td className="font-medium">{m.name}</Td>
+              <Td className="font-medium">{m.name}{m.brand && <span className="ml-2 text-xs text-slate-500">{m.brand}</span>}</Td>
+              <Td>{m.category ?? <span className="text-slate-400">-</span>}</Td>
               <Td>{formatKz(m.basePrice)}</Td>
+              <Td>{m.costPrice ? formatKz(m.costPrice) : <span className="text-slate-400">-</span>}</Td>
               <Td>{m._count.bom ? `${m._count.bom} linha(s) de material` : <Badge tone="amber">Sem BOM</Badge>}</Td>
             </tr>
           ))}
@@ -49,6 +64,10 @@ export function CatalogPage() {
       </Card>
     </>
   );
+}
+
+function useCategories() {
+  return useApi<{ category: string | null; count: number }[]>('/catalog/categories');
 }
 
 type BomRow = { item: Opt | null; avgCost: number; size: string; consumption: string };
@@ -60,7 +79,8 @@ export function ModelEditPage() {
   const res = useApi<Model>(id ? `/catalog/${id}` : null);
   const sizes = useAppSettings().data?.orderSizes ?? [];
   const stages = useStages();
-  const [f, setF] = useState({ reference: '', name: '', basePrice: 0, description: '', active: true });
+  const [f, setF] = useState({ reference: '', name: '', basePrice: 0, costPrice: 0, category: '', brand: '', unit: 'un', vatRate: 14, description: '', active: true });
+  const cats = useCategories();
   const [photos, setPhotos] = useState<string[]>([]);
   const [bom, setBom] = useState<BomRow[]>([]);
   const [times, setTimes] = useState<Record<string, string>>({});
@@ -69,7 +89,7 @@ export function ModelEditPage() {
 
   useEffect(() => {
     if (!m) return;
-    setF({ reference: m.reference, name: m.name, basePrice: m.basePrice, description: m.description ?? '', active: m.active });
+    setF({ reference: m.reference, name: m.name, basePrice: m.basePrice, costPrice: m.costPrice, category: m.category ?? '', brand: m.brand ?? '', unit: m.unit, vatRate: m.vatRate, description: m.description ?? '', active: m.active });
     setPhotos(m.photos);
     setBom(m.bom.map((b) => ({ item: itemOpt(b.stockItem), avgCost: Number(b.stockItem.avgCost), size: b.size ?? '', consumption: String(Number(b.consumption)) })));
     setTimes(Object.fromEntries(m.standardTimes.map((t) => [t.stageId, String(Number(t.minutesPerPiece))])));
@@ -118,6 +138,14 @@ export function ModelEditPage() {
           <Field label="Referência"><Input required disabled={!editable} value={f.reference} onChange={(e) => setF({ ...f, reference: e.target.value })} /></Field>
           <Field label="Nome"><Input required disabled={!editable} value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
           <Field label="Preço base (Kz)"><Input type="number" min={0} step={1} disabled={!editable} value={f.basePrice} onChange={(e) => setF({ ...f, basePrice: Number(e.target.value) })} /></Field>
+          <Field label="Categoria">
+            <Input list="catalog-categories" disabled={!editable} value={f.category} onChange={(e) => setF({ ...f, category: e.target.value })} />
+            <datalist id="catalog-categories">{cats.data?.filter((c) => c.category).map((c) => <option key={c.category} value={c.category!} />)}</datalist>
+          </Field>
+          <Field label="Marca"><Input disabled={!editable} value={f.brand} onChange={(e) => setF({ ...f, brand: e.target.value })} /></Field>
+          <Field label="Preço fornecedor / custo (Kz)"><Input type="number" min={0} step={1} disabled={!editable} value={f.costPrice} onChange={(e) => setF({ ...f, costPrice: Number(e.target.value) })} /></Field>
+          <Field label="Unidade"><Input required disabled={!editable} value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
+          <Field label="IVA (%)"><Input type="number" min={0} max={100} step={1} disabled={!editable} value={f.vatRate} onChange={(e) => setF({ ...f, vatRate: Number(e.target.value) })} /></Field>
           <div className="sm:col-span-3"><Field label="Descrição"><Textarea disabled={!editable} value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field></div>
           <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" disabled={!editable} checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activo</label>
         </Card>

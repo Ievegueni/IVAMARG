@@ -15,16 +15,24 @@ const include = {
 export async function catalogRoutes(app: FastifyInstance) {
   app.get('/', { preHandler: app.guard('production.view') }, async (req) => {
     const q = listQuerySchema.parse(req.query);
+    const { category } = req.query as { category?: string };
     const where = {
       deletedAt: null,
+      ...(category && { category: category === '-' ? null : category }),
       ...(q.search && { OR: [{ reference: { contains: q.search, mode: 'insensitive' as const } }, { name: { contains: q.search, mode: 'insensitive' as const } }] }),
     };
     const [items, total] = await Promise.all([
-      prisma.productModel.findMany({ where, select: { id: true, reference: true, name: true, basePrice: true, active: true, photos: true, _count: { select: { bom: true } } }, ...pageArgs(q, ['reference', 'name'], { reference: 'asc' }) }),
+      prisma.productModel.findMany({ where, select: { id: true, reference: true, name: true, basePrice: true, costPrice: true, category: true, brand: true, active: true, photos: true, _count: { select: { bom: true } } }, ...pageArgs(q, ['reference', 'name'], { reference: 'asc' }) }),
       prisma.productModel.count({ where }),
     ]);
     // Só a primeira foto na listagem (data URLs são pesadas).
     return pageResult(items.map((i) => ({ ...i, photos: i.photos.slice(0, 1) })), total, q);
+  });
+
+  // Categorias em uso (para o filtro e para sugerir no formulário).
+  app.get('/categories', { preHandler: app.guard('production.view') }, async () => {
+    const rows = await prisma.productModel.groupBy({ by: ['category'], where: { deletedAt: null }, _count: true, orderBy: { category: 'asc' } });
+    return rows.map((r) => ({ category: r.category, count: r._count }));
   });
 
   app.get<Id>('/:id', { preHandler: app.guard('production.view') }, async (req) => {
