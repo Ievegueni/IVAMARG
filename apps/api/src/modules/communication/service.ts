@@ -1,12 +1,12 @@
 import { CHANNEL_FLAG, CHANNELS, normalizePhone, renderTemplate, sendPolicy, templateVariables, type Channel, type ListQuery } from '@ivamarg/shared';
 import type { Prisma } from '@prisma/client';
-import nodemailer from 'nodemailer';
 import { sendSms } from '../../integrations/futurix';
 import { parseWebhook, sendPageMessage, sendWhatsApp, type Outgoing } from '../../integrations/meta';
 import { logged } from '../../jobs/integration-log';
 import { queue } from '../../jobs/queues';
 import { audit, type Ctx } from '../../lib/audit';
 import { env } from '../../lib/env';
+import { senderFor } from '../../lib/mailer';
 import { AppError, notFound } from '../../lib/errors';
 import { notify, usersWithPermission } from '../../lib/notify';
 import { pageArgs, pageResult } from '../../lib/pagination';
@@ -34,15 +34,20 @@ export async function conversationScope(u: PublicUser): Promise<Prisma.Conversat
 }
 
 /** Responsável de uma conversa nova: o comercial do cliente, se for do departamento do número. */
-export async function ownerInDepartment(ownerId: string | null, accountId: string | null) {
-  return ownerId ? ((await filterByDepartment([ownerId], accountId))[0] ?? null) : null;
+export async function ownerInDepartment(ownerId: string | null, accountId: string | null, emailAccountId: string | null = null) {
+  return ownerId ? ((await filterByDepartment([ownerId], accountId, emailAccountId))[0] ?? null) : null;
 }
 
 const accountSelect = { select: { id: true, name: true, department: true, displayPhone: true } };
+const emailAccountSelect = { select: { id: true, name: true, department: true, fromEmail: true } };
 
-export async function listConversations(u: PublicUser, q: ListQuery & { channel?: string; status?: string; assigneeId?: string; clientId?: string; accountId?: string }) {
+export async function listConversations(u: PublicUser, q: ListQuery & { channel?: string; status?: string; assigneeId?: string; clientId?: string; accountId?: string; emailAccountId?: string }) {
   const where: Prisma.ConversationWhereInput = {
-    AND: [await conversationScope(u), ...(q.accountId ? [{ accountId: q.accountId === 'none' ? null : q.accountId }] : [])],
+    AND: [
+      await conversationScope(u),
+      ...(q.accountId ? [{ accountId: q.accountId === 'none' ? null : q.accountId }] : []),
+      ...(q.emailAccountId ? [{ emailAccountId: q.emailAccountId === 'none' ? null : q.emailAccountId }] : []),
+    ],
     ...(q.channel && { channel: q.channel as never }),
     ...(q.status && { status: q.status as never }),
     ...(q.assigneeId === 'none' ? { assigneeId: null } : q.assigneeId && { assigneeId: q.assigneeId }),
@@ -52,7 +57,7 @@ export async function listConversations(u: PublicUser, q: ListQuery & { channel?
   const [items, total] = await Promise.all([
     prisma.conversation.findMany({
       where,
-      include: { assignee: { select: { id: true, name: true } }, account: accountSelect, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { body: true, direction: true, type: true } } },
+      include: { assignee: { select: { id: true, name: true } }, account: accountSelect, emailAccount: emailAccountSelect, messages: { orderBy: { createdAt: 'desc' }, take: 1, select: { body: true, direction: true, type: true } } },
       ...pageArgs(q, ['lastMessageAt'], { lastMessageAt: 'desc' }),
     }),
     prisma.conversation.count({ where }),
@@ -64,7 +69,7 @@ export async function listConversations(u: PublicUser, q: ListQuery & { channel?
 export async function getConversation(u: PublicUser, id: string) {
   const c = await prisma.conversation.findFirst({
     where: { id, ...(await conversationScope(u)) },
-    include: { assignee: { select: { id: true, name: true } }, account: accountSelect, messages: { orderBy: { createdAt: 'asc' }, take: 500 } },
+    include: { assignee: { select: { id: true, name: true } }, account: accountSelect, emailAccount: emailAccountSelect, messages: { orderBy: { createdAt: 'asc' }, take: 500 } },
   });
   if (!c) throw notFound('Conversa');
   if (c.unread) await prisma.conversation.update({ where: { id }, data: { unread: 0 } });
@@ -226,10 +231,11 @@ export async function deliverMessage(messageId: string, attempt: number, maxAtte
     let externalId: string | undefined;
     const t = m.templateId ? await prisma.messageTemplate.findUnique({ where: { id: m.templateId } }) : null;
     if (c.channel === 'EMAIL') {
-      const transport = nodemailer.createTransport({ host: env.SMTP_HOST, port: env.SMTP_PORT, secure: env.SMTP_PORT === 465, auth: env.SMTP_USER ? { user: env.SMTP_USER, pass: env.SMTP_PASS } : undefined });
+      // Sai pela conta de email do departamento da conversa (ou a do sistema).
+      const { transport, from } = await senderFor(c.emailAccountId);
       const subject = t?.subject ? renderTemplate(t.subject, await templateVars(c.clientId)) : `Mensagem de ${await getSetting('company.name', 'Ivamarg')}`;
-      const r = await logged('smtp', 'conversation.send', { to: c.externalId, subject }, () =>
-        transport.sendMail({ from: env.SMTP_FROM, to: c.externalId, subject, text: m.body ?? '', ...(m.mediaUrl && { attachments: [{ path: m.mediaUrl }] }) }),
+      const r = await logged('smtp', 'conversation.send', { to: c.externalId, subject, emailAccountId: c.emailAccountId }, () =>
+        transport.sendMail({ from, to: c.externalId, subject, text: m.body ?? '', ...(m.mediaUrl && { attachments: [{ path: m.mediaUrl }] }) }),
       );
       externalId = r.messageId;
     } else if (await sandbox()) {

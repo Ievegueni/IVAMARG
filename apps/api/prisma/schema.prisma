@@ -1177,11 +1177,14 @@ model Conversation {
   /// Número WhatsApp (departamento) da conversa; null = canais sem departamento ou número do .env.
   accountId     String?
   account       WhatsAppAccount?   @relation(fields: [accountId], references: [id])
+  /// Conta de email (departamento) por onde a conversa de email sai.
+  emailAccountId String?
+  emailAccount   EmailAccount?     @relation(fields: [emailAccountId], references: [id])
   createdAt     DateTime           @default(now())
   updatedAt     DateTime           @updatedAt
 
   /// Índice criado com NULLS NOT DISTINCT na migração (accountId null conta como valor).
-  @@unique([channel, externalId, accountId])
+  @@unique([channel, externalId, accountId, emailAccountId])
   @@index([clientId])
   @@index([status, lastMessageAt])
 }
@@ -1237,9 +1240,32 @@ model Automation {
   /// Número WhatsApp por onde sai (canal WHATSAPP).
   accountId  String?
   account    WhatsAppAccount? @relation(fields: [accountId], references: [id])
+  /// Conta de email por onde sai (canal EMAIL). Vazio = conta do sistema.
+  emailAccountId String?
+  emailAccount   EmailAccount? @relation(fields: [emailAccountId], references: [id])
   active     Boolean         @default(true)
   createdAt  DateTime        @default(now())
   updatedAt  DateTime        @updatedAt
+}
+
+/// Conta de email (SMTP) de um departamento. A palavra-passe nunca sai pela API.
+/// isDefault = conta do sistema (recuperação de password, alertas, notificações).
+model EmailAccount {
+  id            String         @id @default(cuid())
+  name          String
+  department    String
+  fromName      String?
+  fromEmail     String         @unique
+  smtpHost      String
+  smtpPort      Int            @default(587)
+  smtpUser      String?
+  smtpPass      String?
+  isDefault     Boolean        @default(false)
+  active        Boolean        @default(true)
+  conversations Conversation[]
+  automations   Automation[]
+  createdAt     DateTime       @default(now())
+  updatedAt     DateTime       @updatedAt
 }
 
 /// Número WhatsApp Business (Cloud API) de um departamento. O token nunca sai pela API.

@@ -1,4 +1,4 @@
-import { automationSchema, conversationUpdateSchema, listQuerySchema, newConversationSchema, normalizePhone, sendMessageSchema, simulateInboundSchema, templateSchema, whatsappAccountSchema } from '@ivamarg/shared';
+import { automationSchema, conversationUpdateSchema, emailAccountSchema, emailTestSchema, listQuerySchema, newConversationSchema, normalizePhone, sendMessageSchema, simulateInboundSchema, templateSchema, whatsappAccountSchema } from '@ivamarg/shared';
 import type { FastifyInstance } from 'fastify';
 import { randomBytes } from 'node:crypto';
 import { z } from 'zod';
@@ -8,7 +8,8 @@ import { AppError, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { isEnabled } from '../../lib/settings';
 import { getClient } from '../clients/service';
-import { accountPublic, credsFor, findOrCreateConversation, listDepartments, pickAccountFor } from './accounts';
+import { accountPublic, credsFor, emailAccountPublic, findOrCreateConversation, listDepartments, pickAccountFor, pickEmailAccountFor } from './accounts';
+import { testAccount } from '../../lib/mailer';
 import * as calls from './calls';
 import * as comms from './service';
 
@@ -20,7 +21,7 @@ export async function communicationRoutes(app: FastifyInstance) {
   const cfg = { preHandler: app.guard('backoffice.edit') };
 
   app.get('/conversations', view, (req) =>
-    comms.listConversations(req.currentUser!, listQuerySchema.extend({ channel: z.string().optional(), status: z.string().optional(), assigneeId: z.string().optional(), clientId: z.string().optional(), accountId: z.string().optional() }).parse(req.query)),
+    comms.listConversations(req.currentUser!, listQuerySchema.extend({ channel: z.string().optional(), status: z.string().optional(), assigneeId: z.string().optional(), clientId: z.string().optional(), accountId: z.string().optional(), emailAccountId: z.string().optional() }).parse(req.query)),
   );
   app.get<Id>('/conversations/:id', view, (req) => comms.getConversation(req.currentUser!, req.params.id));
   app.patch<Id>('/conversations/:id', { preHandler: app.guard('communication.edit') }, async (req) => {
@@ -41,7 +42,9 @@ export async function communicationRoutes(app: FastifyInstance) {
     const externalId = d.channel === 'EMAIL' ? d.to.toLowerCase() : normalizePhone(d.to);
     // WhatsApp: sai pelo número do departamento de quem inicia (ou o escolhido).
     const accountId = d.channel === 'WHATSAPP' ? await pickAccountFor(req.currentUser!, d.accountId) : null;
-    return findOrCreateConversation(prisma, { channel: d.channel, externalId, accountId }, { contactName: client.name, clientId: client.id, assigneeId: req.currentUser!.id }, { clientId: client.id });
+    // Email: sai pela conta do departamento de quem inicia (ou a escolhida); sem conta, pela do sistema.
+    const emailAccountId = d.channel === 'EMAIL' ? await pickEmailAccountFor(req.currentUser!, d.emailAccountId) : null;
+    return findOrCreateConversation(prisma, { channel: d.channel, externalId, accountId, emailAccountId }, { contactName: client.name, clientId: client.id, assigneeId: req.currentUser!.id }, { clientId: client.id });
   });
 
   /** Media recebida (WhatsApp): pedida à Meta com o token, a pedido. */
@@ -102,6 +105,54 @@ export async function communicationRoutes(app: FastifyInstance) {
     return after;
   });
 
+  // ── Contas de email por departamento ──
+  const withPass = <T extends { smtpPass: string | null }>({ smtpPass, ...a }: T) => ({ ...a, hasPassword: !!smtpPass });
+  /** ?mine=1: só as contas que o utilizador pode usar (administrador: todas as activas; restantes: as do seu departamento). */
+  app.get<{ Querystring: { mine?: string } }>('/email-accounts', view, async (req) => {
+    const u = req.currentUser!;
+    const mine = req.query.mine === '1';
+    if (mine && !u.isAdmin && !u.department) return [];
+    const rows = await prisma.emailAccount.findMany({
+      where: mine ? { active: true, ...(!u.isAdmin && { department: { equals: u.department!, mode: 'insensitive' as const } }) } : {},
+      select: { ...emailAccountPublic, smtpPass: true },
+      orderBy: [{ department: 'asc' }, { name: 'asc' }],
+    });
+    return rows.map(withPass);
+  });
+  /** Só uma conta do sistema: marcar uma desmarca as outras. */
+  const clearOtherDefaults = (id: string) => prisma.emailAccount.updateMany({ where: { id: { not: id }, isDefault: true }, data: { isDefault: false } });
+  app.post('/email-accounts', cfg, async (req) => {
+    const d = emailAccountSchema.parse(req.body);
+    if (await prisma.emailAccount.findUnique({ where: { fromEmail: d.fromEmail } })) throw new AppError(409, 'EMAIL_EXISTS', 'Já existe uma conta com este email');
+    const a = await prisma.emailAccount.create({ data: { ...d, smtpPass: d.smtpPass ?? null }, select: { ...emailAccountPublic, smtpPass: true } });
+    if (a.isDefault) await clearOtherDefaults(a.id);
+    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: a.id, action: 'create', after: withPass(a) });
+    return withPass(a);
+  });
+  app.patch<Id>('/email-accounts/:id', cfg, async (req) => {
+    const before = await prisma.emailAccount.findUnique({ where: { id: req.params.id }, select: { ...emailAccountPublic, smtpPass: true } });
+    if (!before) throw notFound('Conta de email');
+    const d = emailAccountSchema.partial().parse(req.body);
+    if (d.fromEmail && d.fromEmail !== before.fromEmail && (await prisma.emailAccount.findUnique({ where: { fromEmail: d.fromEmail } }))) throw new AppError(409, 'EMAIL_EXISTS', 'Já existe uma conta com este email');
+    const after = await prisma.emailAccount.update({ where: { id: before.id }, data: d, select: { ...emailAccountPublic, smtpPass: true } });
+    if (after.isDefault) await clearOtherDefaults(after.id);
+    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: before.id, action: d.smtpPass ? 'update+password' : 'update', before: withPass(before), after: withPass(after) });
+    return withPass(after);
+  });
+  /** Envia um email de teste pela conta (liga ao SMTP agora; o erro do servidor volta tal como vem). */
+  app.post<Id>('/email-accounts/:id/test', cfg, async (req) => {
+    const a = await prisma.emailAccount.findUnique({ where: { id: req.params.id } });
+    if (!a) throw notFound('Conta de email');
+    const { to } = emailTestSchema.parse(req.body);
+    try {
+      await testAccount(a, to);
+    } catch (err) {
+      throw new AppError(502, 'SMTP_FAILED', `Falhou: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: a.id, action: 'test', after: { to } });
+    return { ok: true };
+  });
+
   // ── Templates e automações (backoffice) ──
   app.get('/templates', view, () => prisma.messageTemplate.findMany({ orderBy: { name: 'asc' } }));
   app.post('/templates', cfg, async (req) => {
@@ -116,7 +167,7 @@ export async function communicationRoutes(app: FastifyInstance) {
     await audit(ctxOf(req), { entity: 'MessageTemplate', entityId: before.id, action: 'update', before, after });
     return after;
   });
-  app.get('/automations', { preHandler: app.guard('backoffice.view') }, () => prisma.automation.findMany({ include: { template: { select: { name: true } }, account: { select: { id: true, name: true, department: true } } }, orderBy: { name: 'asc' } }));
+  app.get('/automations', { preHandler: app.guard('backoffice.view') }, () => prisma.automation.findMany({ include: { template: { select: { name: true } }, account: { select: { id: true, name: true, department: true } }, emailAccount: { select: { id: true, name: true, department: true } } }, orderBy: { name: 'asc' } }));
   app.post('/automations', cfg, async (req) => {
     const a = await prisma.automation.create({ data: automationSchema.parse(req.body) });
     await audit(ctxOf(req), { entity: 'Automation', entityId: a.id, action: 'create', after: a });

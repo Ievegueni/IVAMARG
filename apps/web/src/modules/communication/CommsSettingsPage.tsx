@@ -5,18 +5,19 @@ import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Ta
 import { api } from '../../lib/api';
 import { errMsg } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
-import type { WaAccount } from './InboxPage';
+import type { EmailAccount, WaAccount } from './InboxPage';
 
 type Template = { id: string; name: string; channels: Channel[]; subject: string | null; body: string; waTemplateName: string | null; waLanguage: string; active: boolean };
-type Automation = { id: string; name: string; trigger: keyof typeof AUTOMATION_TRIGGERS; channel: Channel; templateId: string; recipient: keyof typeof AUTOMATION_RECIPIENT; accountId: string | null; account: { name: string; department: string } | null; active: boolean; template: { name: string } };
+type Automation = { id: string; name: string; trigger: keyof typeof AUTOMATION_TRIGGERS; channel: Channel; templateId: string; recipient: keyof typeof AUTOMATION_RECIPIENT; accountId: string | null; account: { name: string; department: string } | null; emailAccountId: string | null; emailAccount: { name: string; department: string } | null; active: boolean; template: { name: string } };
 
 export function CommsSettingsPage() {
-  const [tab, setTab] = useState<'numbers' | 'templates' | 'automations' | 'sandbox'>('numbers');
+  const [tab, setTab] = useState<'numbers' | 'emails' | 'templates' | 'automations' | 'sandbox'>('numbers');
   return (
     <>
-      <PageHeader title="Comunicação - números, modelos e automações" />
-      <Tabs value={tab} onChange={setTab} tabs={[['numbers', 'Números WhatsApp'], ['templates', 'Modelos de mensagem'], ['automations', 'Automações'], ['sandbox', 'Simulador (sandbox)']]} />
+      <PageHeader title="Comunicação - números, emails, modelos e automações" />
+      <Tabs value={tab} onChange={setTab} tabs={[['numbers', 'Números WhatsApp'], ['emails', 'Emails'], ['templates', 'Modelos de mensagem'], ['automations', 'Automações'], ['sandbox', 'Simulador (sandbox)']]} />
       {tab === 'numbers' && <Numbers />}
+      {tab === 'emails' && <Emails />}
       {tab === 'templates' && <Templates />}
       {tab === 'automations' && <Automations />}
       {tab === 'sandbox' && <Simulator />}
@@ -78,6 +79,121 @@ function NumberForm({ a, onClose, onSaved }: { a: WaAccount | null; onClose: () 
         <Field label={a ? 'Token de acesso (deixe vazio para manter o actual)' : 'Token de acesso (permanente, do utilizador de sistema)'}><Input type="password" autoComplete="off" required={!a} value={f.accessToken} onChange={(e) => setF({ ...f, accessToken: e.target.value })} /></Field>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activo</label>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+/** Uma conta de email (SMTP) por departamento + a conta do sistema. */
+function Emails() {
+  const { can } = useAuth();
+  const list = useApi<EmailAccount[]>('/communication/email-accounts');
+  const [editing, setEditing] = useState<EmailAccount | 'new' | null>(null);
+  const [testing, setTesting] = useState<EmailAccount | null>(null);
+  const editable = can('backoffice.edit');
+  return (
+    <Card>
+      <div className="flex items-center justify-between gap-4 p-4">
+        <p className="text-sm text-slate-500">
+          Cada departamento envia do seu email. As conversas de email de uma conta só são vistas pelos administradores e pelos utilizadores desse departamento (Utilizadores → Departamento).
+          A <strong>conta do sistema</strong> envia a recuperação de palavra-passe, os alertas e as notificações, e serve os departamentos sem conta própria.
+        </p>
+        {editable && <Button className="shrink-0" onClick={() => setEditing('new')}>Nova conta</Button>}
+      </div>
+      <Table head={['Departamento', 'Nome', 'Remetente', 'Servidor', 'Estado', '']} empty={list.data?.length === 0}>
+        {list.data?.map((a) => (
+          <tr key={a.id}>
+            <Td className="font-medium">{a.department}{a.isDefault && <span className="ml-2"><Badge tone="amber">Sistema</Badge></span>}</Td>
+            <Td>{a.name}</Td>
+            <Td>{a.fromName && <span className="block">{a.fromName}</span>}<span className="text-xs text-slate-500">{a.fromEmail}</span></Td>
+            <Td className="font-mono text-xs">{a.smtpHost}:{a.smtpPort}</Td>
+            <Td>{a.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}</Td>
+            <Td>
+              {editable && (
+                <div className="flex gap-2">
+                  <Button variant="secondary" onClick={() => setEditing(a)}>Editar</Button>
+                  <Button variant="secondary" onClick={() => setTesting(a)}>Testar</Button>
+                </div>
+              )}
+            </Td>
+          </tr>
+        ))}
+      </Table>
+      {list.data?.length === 0 && <p className="px-4 pb-4 text-xs text-slate-500">Sem contas: os emails usam o SMTP do ficheiro de configuração do servidor, se existir.</p>}
+      {editing && <EmailForm a={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); list.reload(); }} />}
+      {testing && <EmailTest a={testing} onClose={() => setTesting(null)} />}
+    </Card>
+  );
+}
+
+function EmailForm({ a, onClose, onSaved }: { a: EmailAccount | null; onClose: () => void; onSaved: () => void }) {
+  const departments = useApi<string[]>('/communication/departments');
+  const [f, setF] = useState({
+    name: a?.name ?? '', department: a?.department ?? '', fromName: a?.fromName ?? '', fromEmail: a?.fromEmail ?? '',
+    smtpHost: a?.smtpHost ?? '', smtpPort: String(a?.smtpPort ?? 587), smtpUser: a?.smtpUser ?? '', smtpPass: '',
+    isDefault: a?.isDefault ?? false, active: a?.active ?? true,
+  });
+  const [error, setError] = useState('');
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      const body = { ...f, smtpPort: Number(f.smtpPort) };
+      await api(a ? `/communication/email-accounts/${a.id}` : '/communication/email-accounts', { method: a ? 'PATCH' : 'POST', body });
+      onSaved();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+  return (
+    <Modal open title={a ? `Conta de email - ${a.name}` : 'Nova conta de email'} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        <Alert>{error}</Alert>
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Departamento">
+            <Input required list="mail-departments" value={f.department} onChange={set('department')} placeholder="ex.: Loja Unimarg" />
+            <datalist id="mail-departments">{departments.data?.map((d) => <option key={d} value={d} />)}</datalist>
+          </Field>
+          <Field label="Nome"><Input required value={f.name} onChange={set('name')} placeholder="ex.: Comercial Loja" /></Field>
+          <Field label="Nome do remetente"><Input value={f.fromName} onChange={set('fromName')} placeholder="ex.: Ivamarg - Loja Unimarg" /></Field>
+          <Field label="Email do remetente"><Input required type="email" value={f.fromEmail} onChange={set('fromEmail')} placeholder="loja@ivamarg.co.ao" /></Field>
+          <Field label="Servidor SMTP"><Input required value={f.smtpHost} onChange={set('smtpHost')} placeholder="mail.ivamarg.co.ao" /></Field>
+          <Field label="Porta (587 = STARTTLS, 465 = SSL)"><Input required inputMode="numeric" value={f.smtpPort} onChange={set('smtpPort')} /></Field>
+          <Field label="Utilizador SMTP"><Input autoComplete="off" value={f.smtpUser} onChange={set('smtpUser')} placeholder="normalmente o próprio email" /></Field>
+          <Field label={a?.hasPassword ? 'Palavra-passe (vazio = manter a actual)' : 'Palavra-passe'}><Input type="password" autoComplete="new-password" value={f.smtpPass} onChange={set('smtpPass')} /></Field>
+        </div>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Conta do sistema (palavra-passe, alertas, notificações e departamentos sem conta)</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activa</label>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
+      </form>
+    </Modal>
+  );
+}
+
+function EmailTest({ a, onClose }: { a: EmailAccount; onClose: () => void }) {
+  const { user } = useAuth();
+  const [to, setTo] = useState(user?.email ?? '');
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    setMsg(undefined);
+    try {
+      await api(`/communication/email-accounts/${a.id}/test`, { method: 'POST', body: { to } });
+      setMsg({ tone: 'success', text: `Email de teste enviado para ${to}. Confirme que chegou (veja também o spam).` });
+    } catch (err) {
+      setMsg({ tone: 'error', text: errMsg(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal open title={`Testar - ${a.fromEmail}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-4">
+        {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
+        <Field label="Enviar para"><Input required type="email" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Fechar</Button><Button type="submit" disabled={busy}>{busy ? 'A enviar…' : 'Enviar teste'}</Button></div>
       </form>
     </Modal>
   );
@@ -154,7 +270,8 @@ function Automations() {
   const list = useApi<Automation[]>('/communication/automations');
   const templates = useApi<Template[]>('/communication/templates');
   const accounts = useApi<WaAccount[]>('/communication/whatsapp-accounts?mine=1');
-  const [f, setF] = useState({ name: '', trigger: 'ORDER_READY', channel: 'WHATSAPP', templateId: '', recipient: 'CLIENT', accountId: '' });
+  const emailAccounts = useApi<EmailAccount[]>('/communication/email-accounts?mine=1');
+  const [f, setF] = useState({ name: '', trigger: 'ORDER_READY', channel: 'WHATSAPP', templateId: '', recipient: 'CLIENT', accountId: '', emailAccountId: '' });
   const [error, setError] = useState('');
   const editable = can('backoffice.edit');
   const save = async (path: string, method: 'POST' | 'PATCH', body: object) => {
@@ -181,13 +298,16 @@ function Automations() {
           {f.channel === 'WHATSAPP' && (accounts.data?.length ?? 0) > 0 && (
             <Field label="Número (departamento)"><Select required value={f.accountId} onChange={(e) => setF({ ...f, accountId: e.target.value })}><option value="">-</option>{accounts.data!.map((a) => <option key={a.id} value={a.id}>{a.department} · {a.name}</option>)}</Select></Field>
           )}
+          {f.channel === 'EMAIL' && (emailAccounts.data?.length ?? 0) > 0 && (
+            <Field label="Email (departamento)"><Select value={f.emailAccountId} onChange={(e) => setF({ ...f, emailAccountId: e.target.value })}><option value="">Conta do sistema</option>{emailAccounts.data!.map((a) => <option key={a.id} value={a.id}>{a.department} · {a.fromEmail}</option>)}</Select></Field>
+          )}
           <Button type="submit">Adicionar</Button>
         </form>
       )}
       <Table head={['Automação', 'Quando', 'Canal', 'Modelo', 'Para', 'Estado']} empty={list.data?.length === 0}>
         {list.data?.map((a) => (
           <tr key={a.id}>
-            <Td className="font-medium">{a.name}</Td><Td>{AUTOMATION_TRIGGERS[a.trigger]}</Td><Td>{CHANNELS[a.channel]}{a.account && <span className="block text-xs text-slate-500">{a.account.department} · {a.account.name}</span>}</Td><Td>{a.template.name}</Td><Td>{AUTOMATION_RECIPIENT[a.recipient]}</Td>
+            <Td className="font-medium">{a.name}</Td><Td>{AUTOMATION_TRIGGERS[a.trigger]}</Td><Td>{CHANNELS[a.channel]}{a.account && <span className="block text-xs text-slate-500">{a.account.department} · {a.account.name}</span>}{a.emailAccount && <span className="block text-xs text-slate-500">{a.emailAccount.department} · {a.emailAccount.name}</span>}</Td><Td>{a.template.name}</Td><Td>{AUTOMATION_RECIPIENT[a.recipient]}</Td>
             <Td>{editable ? <button onClick={() => save(`/communication/automations/${a.id}`, 'PATCH', { active: !a.active })}>{a.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}</button> : a.active ? 'Activa' : 'Inactiva'}</Td>
           </tr>
         ))}

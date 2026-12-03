@@ -68,10 +68,11 @@ export async function processAutomation(job: Job<Record<string, string>>) {
       if (!to) continue; // Messenger/Instagram não permitem iniciar conversa
       const externalId = channel === 'EMAIL' ? to.toLowerCase() : normalizePhone(to);
       const accountId = channel === 'WHATSAPP' ? a.accountId : null;
+      const emailAccountId = channel === 'EMAIL' ? a.emailAccountId : null;
       const conv = await findOrCreateConversation(
         prisma,
-        { channel, externalId, accountId },
-        { contactName: client!.name, clientId: client!.id, assigneeId: await ownerInDepartment(client!.ownerId, accountId) },
+        { channel, externalId, accountId, emailAccountId },
+        { contactName: client!.name, clientId: client!.id, assigneeId: await ownerInDepartment(client!.ownerId, accountId, emailAccountId) },
         { lastMessageAt: new Date() },
       );
       const m = await prisma.message.create({
@@ -84,7 +85,7 @@ export async function processAutomation(job: Job<Record<string, string>>) {
       const users = await prisma.user.findMany({ where: { id: { in: ids }, active: true } });
       for (const u of users) {
         const text = renderTemplate(a.template.body, vars);
-        if (channel === 'EMAIL') await sendEmail(u.email, renderTemplate(a.template.subject ?? a.name, vars), `<p>${text}</p>`);
+        if (channel === 'EMAIL') await sendEmail(u.email, renderTemplate(a.template.subject ?? a.name, vars), `<p>${text}</p>`, a.emailAccountId);
         else if (u.phone) await queue('outbound').add('direct', { channel: 'direct', via: channel, to: normalizePhone(u.phone), text, accountId: a.accountId, waTemplate: a.template.waTemplateName, waLanguage: a.template.waLanguage, params: templateVariables(a.template.body).map((k) => vars[k] ?? '') });
         else continue;
         sent++;

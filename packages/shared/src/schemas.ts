@@ -368,6 +368,7 @@ export const automationSchema = z.object({
   templateId: z.string().min(1, 'Template obrigatório'),
   recipient: z.enum(keys(AUTOMATION_RECIPIENT)),
   accountId: z.string().optional().nullable().transform((v) => v || null),
+  emailAccountId: z.string().optional().nullable().transform((v) => v || null),
   active: z.boolean().default(true),
 });
 export const sendMessageSchema = z.object({
@@ -381,7 +382,7 @@ export const conversationUpdateSchema = z.object({
   assigneeId: z.string().nullable().optional(),
   clientId: z.string().nullable().optional(),
 });
-export const newConversationSchema = z.object({ clientId: z.string(), channel: z.enum(keys(CHANNELS)), to: z.string().trim().min(3), accountId: z.string().optional().nullable() });
+export const newConversationSchema = z.object({ clientId: z.string(), channel: z.enum(keys(CHANNELS)), to: z.string().trim().min(3), accountId: z.string().optional().nullable(), emailAccountId: z.string().optional().nullable() });
 export const simulateInboundSchema = z.object({ channel: z.enum(['WHATSAPP', 'MESSENGER', 'INSTAGRAM']), from: z.string().trim().min(3), name: z.string().optional(), text: z.string().trim().min(1), accountId: z.string().optional().nullable() });
 /** Número WhatsApp de um departamento. accessToken vazio na edição = mantém o actual. */
 export const whatsappAccountSchema = z.object({
@@ -392,6 +393,20 @@ export const whatsappAccountSchema = z.object({
   accessToken: z.string().trim().optional().transform((v) => v || undefined),
   active: z.boolean().default(true),
 });
+/** Conta de email (SMTP) de um departamento. smtpPass vazio na edição = mantém a actual. */
+export const emailAccountSchema = z.object({
+  name: z.string().trim().min(2, 'Nome obrigatório'),
+  department: z.string().trim().min(1, 'Departamento obrigatório'),
+  fromName: z.string().trim().optional().nullable().transform((v) => v || null),
+  fromEmail: z.string().trim().toLowerCase().email('Email do remetente inválido'),
+  smtpHost: z.string().trim().min(3, 'Servidor SMTP obrigatório'),
+  smtpPort: z.coerce.number().int().min(1).max(65535).default(587),
+  smtpUser: z.string().trim().optional().nullable().transform((v) => v || null),
+  smtpPass: z.string().optional().transform((v) => v || undefined),
+  isDefault: z.boolean().default(false),
+  active: z.boolean().default(true),
+});
+export const emailTestSchema = z.object({ to: z.string().trim().email('Email inválido') });
 
 // ─── S5: financeiro ───
 export const paymentSchema = z.object({
