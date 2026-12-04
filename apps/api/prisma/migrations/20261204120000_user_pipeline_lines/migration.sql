@@ -1,0 +1,1 @@
+ALTER TABLE "User" ADD COLUMN "pipelineLineIds" TEXT[] DEFAULT ARRAY[]::TEXT[];

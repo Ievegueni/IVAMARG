@@ -32,6 +32,7 @@ export const userCreateSchema = z.object({
   phone: z.string().trim().optional().nullable().transform((v) => v || null),
   department: z.string().trim().optional().nullable().transform((v) => v || null),
   extraPermissions: z.array(z.enum(ALL_PERMISSIONS as [string, ...string[]])).optional(),
+  pipelineLineIds: z.array(z.string().min(1)).optional(),
 });
 export const userUpdateSchema = z.object({
   name: z.string().trim().min(2).optional(),
@@ -43,6 +44,7 @@ export const userUpdateSchema = z.object({
   phone: z.string().trim().optional().nullable().transform((v) => v || null),
   department: z.string().trim().optional().nullable().transform((v) => v || null),
   extraPermissions: z.array(z.enum(ALL_PERMISSIONS as [string, ...string[]])).optional(),
+  pipelineLineIds: z.array(z.string().min(1)).optional(),
 });
 
 export const roleSchema = z.object({

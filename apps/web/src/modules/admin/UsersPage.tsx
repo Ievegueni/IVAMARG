@@ -4,6 +4,7 @@ import { useAuth, type User } from '../../app/auth';
 import { PermissionGrid } from '../../components/PermissionGrid';
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Pagination, Select, Table, Td } from '../../components/ui';
 import { api, toQuery } from '../../lib/api';
+import { useBusinessLines } from '../../lib/options';
 import { useApi, type Page } from '../../lib/useApi';
 
 type Role = { id: string; name: string; isAdmin: boolean; permissions: string[] };
@@ -77,6 +78,8 @@ function UserForm({ user, roles, onClose, onSaved }: { user: User | null; roles:
   const [form, setForm] = useState({ name: user?.name ?? '', username: user?.username ?? '', email: user?.email ?? '', roleId: user?.role.id ?? '', password: '', phone: (user as User & { phone?: string | null })?.phone ?? '', department: (user as User & { department?: string | null })?.department ?? '' });
   const departments = useApi<string[]>('/communication/departments');
   const [extra, setExtra] = useState<string[]>((user as User & { extraPermissions?: string[] })?.extraPermissions ?? []);
+  const lines = useBusinessLines();
+  const [pipelineLineIds, setPipelineLineIds] = useState<string[]>(user?.pipelineLineIds ?? []);
   const [showExtra, setShowExtra] = useState(extra.length > 0);
   const { user: me } = useAuth();
   const role = roles.find((r) => r.id === form.roleId);
@@ -87,7 +90,7 @@ function UserForm({ user, roles, onClose, onSaved }: { user: User | null; roles:
     e.preventDefault();
     setError('');
     try {
-      const body = { ...form, password: form.password || undefined, ...(user?.id !== me?.id && { extraPermissions: extra }) };
+      const body = { ...form, pipelineLineIds, password: form.password || undefined, ...(user?.id !== me?.id && { extraPermissions: extra }) };
       if (user) await api(`/users/${user.id}`, { method: 'PATCH', body });
       else await api('/users', { method: 'POST', body });
       onSaved();
@@ -114,6 +117,19 @@ function UserForm({ user, roles, onClose, onSaved }: { user: User | null; roles:
             {roles.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
           </Select>
         </Field>
+        {role && !role.isAdmin && (
+          <Field label="Pipeline: linhas de negócio que vê (nenhuma marcada = todas)">
+            <div className="flex flex-wrap gap-x-4 gap-y-1 pt-1">
+              {lines.data?.filter((l) => l.active || pipelineLineIds.includes(l.id)).map((l) => (
+                <label key={l.id} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="h-4 w-4 accent-brand-600" checked={pipelineLineIds.includes(l.id)}
+                    onChange={(e) => setPipelineLineIds(e.target.checked ? [...pipelineLineIds, l.id] : pipelineLineIds.filter((x) => x !== l.id))} />
+                  {l.name}
+                </label>
+              ))}
+            </div>
+          </Field>
+        )}
         <Field label={user ? 'Nova palavra-passe (deixar vazio para manter)' : 'Palavra-passe (mín. 8 caracteres)'}>
           <Input type="password" minLength={8} required={!user} value={form.password} onChange={set('password')} autoComplete="new-password" />
         </Field>

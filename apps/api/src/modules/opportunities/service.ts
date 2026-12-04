@@ -4,7 +4,7 @@ import type { z } from 'zod';
 import { audit, type Ctx } from '../../lib/audit';
 import { AppError, notFound } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
-import { assertOwner, ownerFilter, seesAll } from '../../lib/scope';
+import { assertPipelineAccess, ownerFilter, pipelineLines, seesAll } from '../../lib/scope';
 import { addTimeline } from '../../lib/timeline';
 import { getClient } from '../clients/service';
 import type { PublicUser } from '../users/service';
@@ -17,12 +17,17 @@ const include = {
 };
 
 export function listOpportunities(user: PublicUser, q: { businessLineId?: string; clientId?: string; ownerId?: string }) {
+  // Limitado por linhas: vê todas as oportunidades dessas linhas; sem limite, a regra da carteira.
+  const lines = pipelineLines(user);
+  const businessLineId = lines
+    ? { in: q.businessLineId ? lines.filter((l) => l === q.businessLineId) : lines }
+    : q.businessLineId;
   const where: Prisma.OpportunityWhereInput = {
     deletedAt: null,
-    ...ownerFilter(user, 'pipeline'),
-    ...(q.businessLineId && { businessLineId: q.businessLineId }),
+    ...(lines ? {} : ownerFilter(user, 'pipeline')),
+    ...(businessLineId && { businessLineId }),
     ...(q.clientId && { clientId: q.clientId }),
-    ...(q.ownerId && seesAll(user, 'pipeline') && { ownerId: q.ownerId }),
+    ...(q.ownerId && (lines || seesAll(user, 'pipeline')) && { ownerId: q.ownerId }),
   };
   // ponytail: kanban sem paginação; limitar/arquivar fechadas antigas se passar de algumas centenas.
   return prisma.opportunity.findMany({ where, include, orderBy: { updatedAt: 'desc' }, take: 500 });
@@ -31,7 +36,7 @@ export function listOpportunities(user: PublicUser, q: { businessLineId?: string
 export async function getOpportunity(user: PublicUser, id: string) {
   const opp = await prisma.opportunity.findFirst({ where: { id, deletedAt: null }, include });
   if (!opp) throw notFound('Oportunidade');
-  assertOwner(user, 'pipeline', opp.ownerId);
+  assertPipelineAccess(user, opp);
   return opp;
 }
 
@@ -45,6 +50,8 @@ async function stageOf(businessLineId: string, stageId?: string) {
 
 export async function createOpportunity(ctx: Ctx, user: PublicUser, d: OppData) {
   await getClient(user, d.clientId); // valida acesso ao cliente
+  const lines = pipelineLines(user);
+  if (lines && !lines.includes(d.businessLineId)) throw new AppError(403, 'LINE_FORBIDDEN', 'Não tem acesso a esta linha de negócio no pipeline');
   const stage = await stageOf(d.businessLineId, d.stageId);
   if (stage.isLost) throw new AppError(400, 'INVALID_STAGE', 'Não pode criar uma oportunidade já perdida');
   const ownerId = seesAll(user, 'pipeline') ? (d.ownerId ?? user.id) : user.id;

@@ -25,10 +25,12 @@ export type Opp = {
 };
 
 export function PipelinePage() {
-  const { can } = useAuth();
+  const { can, user } = useAuth();
   const lines = useBusinessLines();
   const users = useUserOptions();
-  const active = lines.data?.filter((l) => l.active) ?? [];
+  // Utilizador limitado a algumas linhas: só vê esses separadores (a API também só devolve essas).
+  const allowed = !user?.isAdmin && user?.pipelineLineIds?.length ? user.pipelineLineIds : null;
+  const active = lines.data?.filter((l) => l.active && (!allowed || allowed.includes(l.id))) ?? [];
   const [lineId, setLineId] = useState('');
   const [ownerId, setOwnerId] = useState('');
   useEffect(() => {
@@ -66,7 +68,7 @@ export function PipelinePage() {
         title="Pipeline de vendas"
         actions={
           <div className="flex gap-2">
-            {can('pipeline.viewAll') && (
+            {(can('pipeline.viewAll') || allowed) && (
               <Select value={ownerId} onChange={(e) => setOwnerId(e.target.value)} className="w-48">
                 <option value="">Todos os comerciais</option>
                 {users.data?.map((u) => <option key={u.id} value={u.id}>{u.name}</option>)}

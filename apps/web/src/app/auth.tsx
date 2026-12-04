@@ -13,6 +13,8 @@ export type User = {
   role: { id: string; name: string };
   isAdmin: boolean;
   permissions: string[];
+  /** Linhas de negócio que vê no pipeline (vazio = todas). */
+  pipelineLineIds?: string[];
 };
 
 type AuthCtx = {

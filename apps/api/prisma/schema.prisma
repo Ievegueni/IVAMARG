@@ -45,6 +45,8 @@ model User {
   phone            String? // para alertas por WhatsApp/SMS
   /// Departamento (o mesmo texto da ficha de RH): só vê as conversas WhatsApp dos números deste departamento.
   department       String?
+  /// Linhas de negócio que vê no pipeline (vazio = sem restrição por linha). Ignorado para administradores.
+  pipelineLineIds  String[]       @default([])
   /// Permissões concedidas a este utilizador além das do perfil (grupo).
   extraPermissions String[]       @default([])
   conversations    Conversation[] @relation("ConversationAssignee")
