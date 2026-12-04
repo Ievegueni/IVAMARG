@@ -37,7 +37,7 @@ export async function documentRoutes(app: FastifyInstance) {
   app.get('/', view, (req) =>
     docs.listDocuments(
       req.currentUser!,
-      listQuerySchema.extend({ categoryId: z.string().optional(), folderId: z.string().optional(), entity: z.string().optional(), entityId: z.string().optional(), expiring: z.coerce.number().optional(), tag: z.string().optional() }).parse(req.query),
+      listQuerySchema.extend({ categoryId: z.string().optional(), folderId: z.string().optional(), entity: z.string().optional(), entityId: z.string().optional(), expiring: z.coerce.number().optional(), tag: z.string().optional(), legal: z.enum(['0', '1']).optional() }).parse(req.query),
     ),
   );
   app.post('/', { ...create, bodyLimit: (MAX_UPLOAD_MB + 1) * 1024 * 1024 }, async (req) => {

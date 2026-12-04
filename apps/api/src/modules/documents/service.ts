@@ -27,16 +27,19 @@ const include = {
 
 /** Documentos de trabalhadores ficam só no RH: fora das listas gerais e só com hr.view. */
 export const HR_ENTITY = 'Employee';
+/** Categoria (e pasta raiz) da aba Jurídico. */
+export const LEGAL_CATEGORY = 'Jurídico';
 export const notHrDocument: Prisma.DocumentWhereInput = { links: { none: { entity: HR_ENTITY } } };
 const canSeeHr = (u: PublicUser) => u.isAdmin || hasPermission(u, 'hr.view');
 
-export async function listDocuments(u: PublicUser, q: ListQuery & { categoryId?: string; folderId?: string; entity?: string; entityId?: string; expiring?: number; tag?: string }) {
+export async function listDocuments(u: PublicUser, q: ListQuery & { categoryId?: string; folderId?: string; entity?: string; entityId?: string; expiring?: number; tag?: string; legal?: '0' | '1' }) {
   const soon = q.expiring !== undefined ? new Date(Date.now() + q.expiring * 86400000) : null;
   if (q.entity === HR_ENTITY && !canSeeHr(u)) throw forbidden();
   const where: Prisma.DocumentWhereInput = {
     deletedAt: null,
     ...(q.entity !== HR_ENTITY && { AND: [notHrDocument] }),
-    category: categoryFilter(u),
+    // legal=1: só a aba Jurídico; legal=0: página Documentos, sem os jurídicos.
+    category: { ...categoryFilter(u), ...(q.legal === '1' && { name: LEGAL_CATEGORY }), ...(q.legal === '0' && { name: { not: LEGAL_CATEGORY } }) },
     ...(q.categoryId && { categoryId: q.categoryId }),
     ...(q.folderId && { folderId: q.folderId }),
     ...(q.tag && { tags: { has: q.tag } }),

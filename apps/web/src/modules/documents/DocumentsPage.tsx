@@ -27,6 +27,8 @@ const folderPath = (folders: Folder[], id: string | null) => {
 const folderOptions = (folders: Folder[]) => folders.map((f) => ({ id: f.id, label: folderPath(folders, f.id).map((x) => x.name).join(' › ') })).sort((a, b) => a.label.localeCompare(b.label, 'pt'));
 
 const ACCEPT = DOCUMENT_MIME.join(',');
+/** Nome da categoria e da pasta raiz da aba Jurídico. */
+const LEGAL = 'Jurídico';
 const kb = (n: number) => (n > 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.ceil(n / 1024)} KB`);
 
 /** Estado da validade: vermelho expirado, âmbar < 30 dias. */
@@ -38,33 +40,38 @@ export function ExpiryBadge({ date }: { date: string | null }) {
   return <span>{formatDate(date)}</span>;
 }
 
-export function DocumentsPage() {
+/** Página Documentos; com `legal`, a aba Jurídico (só a pasta e a categoria Jurídico). */
+export function DocumentsPage({ legal = false }: { legal?: boolean }) {
   const { can } = useAuth();
   const [params, setParams] = useSearchParams();
   const [page, setPage] = useState(1);
   const [f, setF] = useState({ search: '', categoryId: '', expiring: '' });
   const [folderId, setFolderId] = useState<string | null>(null);
-  const list = useApi<Page<Doc>>(`/documents${toQuery({ page, ...f, folderId })}`);
   const cats = useApi<Cat[]>('/documents/categories');
   const folders = useApi<Folder[]>('/documents/folders');
+  const all = folders.data ?? [];
+  // Pasta raiz Jurídico: na aba Jurídico é o topo; na página Documentos fica escondida.
+  const legalRoot = all.find((x) => x.name === LEGAL && !x.parentId)?.id ?? null;
+  const list = useApi<Page<Doc>>(`/documents${toQuery({ page, ...f, folderId, legal: legal ? '1' : '0' })}`);
   const [uploading, setUploading] = useState(false);
   const [newFolder, setNewFolder] = useState(false);
-  const all = folders.data ?? [];
-  const path = folderPath(all, folderId);
+  const path = folderPath(all, folderId).filter((x) => !legal || x.id !== legalRoot);
+  const here = folderId ?? (legal ? legalRoot : null); // pasta onde se está (para subpastas, nova pasta e carregar)
   const go = (id: string | null) => { setFolderId(id); setPage(1); };
-  // Dentro da pasta Jurídico, o documento nasce na categoria Jurídico (acesso restrito).
-  const defaultCategory = path[0]?.name === 'Jurídico' ? cats.data?.find((c) => c.name === 'Jurídico')?.id : undefined;
+  // Na aba Jurídico, o documento nasce na categoria Jurídico (acesso restrito).
+  const defaultCategory = legal ? cats.data?.find((c) => c.name === LEGAL)?.id : undefined;
+  const catOptions = (cats.data ?? []).filter((c) => (legal ? c.name === LEGAL : c.name !== LEGAL));
   const [open, setOpen] = useState<string | null>(params.get('id'));
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
 
   return (
     <>
-      <PageHeader title="Documentos" actions={can('documents.create') && <Button onClick={() => setUploading(true)}>Carregar documento</Button>} />
+      <PageHeader title={legal ? 'Jurídico' : 'Documentos'} actions={can('documents.create') && <Button onClick={() => setUploading(true)}>Carregar documento</Button>} />
       <div className="mb-4 grid gap-3 sm:grid-cols-3">
         <Input placeholder="Título, descrição ou tag…" value={f.search} onChange={set('search')} />
         <Select value={f.categoryId} onChange={set('categoryId')}>
           <option value="">Todas as categorias</option>
-          {cats.data?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          {catOptions.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
         </Select>
         <Select value={f.expiring} onChange={set('expiring')}>
           <option value="">Qualquer validade</option>
@@ -75,7 +82,7 @@ export function DocumentsPage() {
       </div>
       <div className="mb-4 space-y-2">
         <nav className="flex flex-wrap items-center gap-1 text-sm">
-          <button className={`cursor-pointer hover:underline ${folderId ? 'text-brand-600' : 'font-semibold'}`} onClick={() => go(null)}>Todos os documentos</button>
+          <button className={`cursor-pointer hover:underline ${folderId ? 'text-brand-600' : 'font-semibold'}`} onClick={() => go(null)}>{legal ? 'Todos os documentos jurídicos' : 'Todos os documentos'}</button>
           {path.map((p, k) => (
             <span key={p.id} className="flex items-center gap-1">
               <span className="text-slate-400">›</span>
@@ -85,23 +92,23 @@ export function DocumentsPage() {
           {can('documents.create') && <button className="ml-3 cursor-pointer text-xs text-brand-600 hover:underline" onClick={() => setNewFolder(true)}>+ Nova pasta{folderId ? ' aqui' : ''}</button>}
         </nav>
         <div className="flex flex-wrap gap-2">
-          {all.filter((x) => x.parentId === folderId).map((x) => (
+          {all.filter((x) => x.parentId === here && (legal || x.id !== legalRoot)).map((x) => (
             <button key={x.id} onClick={() => go(x.id)} className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm hover:border-brand-600 hover:bg-slate-50">
               <FolderIcon className="h-4 w-4 text-amber-500" />{x.name}
               {all.some((c) => c.parentId === x.id) && <span className="text-xs text-slate-400">{all.filter((c) => c.parentId === x.id).length}</span>}
             </button>
           ))}
         </div>
-        {!folderId && <p className="text-xs text-slate-500">Na raiz aparecem todos os documentos; dentro de uma pasta, só os dessa pasta.</p>}
+        {!folderId && <p className="text-xs text-slate-500">{legal ? 'Aqui aparecem todos os documentos jurídicos; dentro de uma pasta, só os dessa pasta.' : 'Na raiz aparecem todos os documentos (os jurídicos estão na aba Jurídico); dentro de uma pasta, só os dessa pasta.'}</p>}
       </div>
       <Alert>{list.error}</Alert>
       <Card>
         <DocTable docs={list.data?.items} onOpen={setOpen} folders={all} />
         {list.data && <Pagination {...list.data} onPage={setPage} />}
       </Card>
-      {uploading && <UploadModal categories={cats.data ?? []} initial={{ folderId: folderId ?? '', categoryId: defaultCategory ?? '' }} onClose={() => setUploading(false)} onDone={(d) => { setUploading(false); list.reload(); setOpen(d.id); }} />}
+      {uploading && <UploadModal categories={cats.data ?? []} initial={{ folderId: here ?? '', categoryId: defaultCategory ?? '' }} onClose={() => setUploading(false)} onDone={(d) => { setUploading(false); list.reload(); setOpen(d.id); }} />}
       {newFolder && <ConfirmModal title={folderId ? `Nova pasta em ${path.at(-1)!.name}` : 'Nova pasta'} label="Nome da pasta" required onClose={() => setNewFolder(false)}
-        onConfirm={async (name) => { await api('/documents/folders', { method: 'POST', body: { name, parentId: folderId } }); folders.reload(); }} />}
+        onConfirm={async (name) => { await api('/documents/folders', { method: 'POST', body: { name, parentId: here } }); folders.reload(); }} />}
       {open && <DocModal id={open} categories={cats.data ?? []} onClose={() => { setOpen(null); setParams({}, { replace: true }); }} onChanged={list.reload} />}
     </>
   );
@@ -137,7 +144,7 @@ export function DocumentsPanel({ entity, entityId }: { entity: keyof typeof LINK
   if (!can('documents.view')) return <Alert tone="info">Sem permissão para ver documentos.</Alert>;
   return (
     <Card>
-      {can('documents.create') && <div className="flex justify-end p-3"><Button variant="secondary" onClick={() => setUploading(true)}>Carregar documento</Button></div>}
+      {can('documents.create') && <div className="flex justify-end p-3"><Button type="button" variant="secondary" onClick={() => setUploading(true)}>Carregar documento</Button></div>}
       <DocTable docs={list.data?.items} onOpen={setOpen} />
       {uploading && <UploadModal categories={cats.data ?? []} link={{ entity, entityId }} onClose={() => setUploading(false)} onDone={() => { setUploading(false); list.reload(); }} />}
       {open && <DocModal id={open} categories={cats.data ?? []} onClose={() => setOpen(null)} onChanged={list.reload} />}

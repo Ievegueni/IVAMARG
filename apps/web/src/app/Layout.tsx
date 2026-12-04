@@ -9,9 +9,10 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { IdleLogout } from '../components/IdleLogout';
 import { NotificationBell } from '../components/NotificationBell';
 import { CallBar } from '../modules/communication/calls';
+import { useApi } from '../lib/useApi';
 import { useAuth } from './auth';
 
-type Item = { to: string; label: string; perm?: Permission };
+type Item = { to: string; label: string; perm?: Permission; legal?: boolean };
 type Group = { key: string; label: string; icon: LucideIcon; to?: string; items?: Item[] };
 
 // Categorias do menu; as subcategorias só aparecem ao abrir a categoria.
@@ -24,6 +25,7 @@ const NAV: Group[] = [
       { to: '/tarefas', label: 'Tarefas', perm: 'tasks.view' },
       { to: '/agenda', label: 'Agenda', perm: 'tasks.view' },
       { to: '/documentos', label: 'Documentos', perm: 'documents.view' },
+      { to: '/juridico', label: 'Jurídico', perm: 'documents.view', legal: true },
     ],
   },
   {
@@ -112,7 +114,10 @@ const matches = (path: string, to: string) => (to === '/' ? path === '/' : path 
 function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void; bell?: boolean }) {
   const { user, logout, can } = useAuth();
   const { pathname } = useLocation();
-  const groups = NAV.map((g) => ({ ...g, items: g.items?.filter((i) => !i.perm || can(i.perm)) })).filter((g) => g.to || g.items?.length);
+  // Jurídico só aparece a quem pode ver a categoria Jurídico (Administrador/Gestor, configurável no backoffice).
+  const cats = useApi<{ name: string }[]>(can('documents.view') ? '/documents/categories' : null);
+  const seesLegal = !!cats.data?.some((c) => c.name === 'Jurídico');
+  const groups = NAV.map((g) => ({ ...g, items: g.items?.filter((i) => (!i.perm || can(i.perm)) && (!i.legal || seesLegal)) })).filter((g) => g.to || g.items?.length);
   // Categoria aberta: a da página actual, ou a que o utilizador abriu (só uma de cada vez).
   // Subcategoria activa = a de caminho mais longo que corresponde (ex.: /stock/compras/123 → Compras, não Artigos).
   const activeTo = groups.flatMap((g) => g.items ?? []).filter((i) => matches(pathname, i.to)).sort((a, b) => b.to.length - a.to.length)[0]?.to;

@@ -113,6 +113,7 @@ export const router = createBrowserRouter([
       { path: '/limpeza', element: <RequireAuth perm="operations.view"><CleaningPage key="CLEANING" kind="CLEANING" /></RequireAuth> },
       { path: '/jardinagem', element: <RequireAuth perm="operations.view"><CleaningPage key="GARDENING" kind="GARDENING" /></RequireAuth> },
       { path: '/documentos', element: <RequireAuth perm="documents.view"><DocumentsPage /></RequireAuth> },
+      { path: '/juridico', element: <RequireAuth perm="documents.view"><DocumentsPage legal /></RequireAuth> },
       { path: '/tarefas', element: <RequireAuth perm="tasks.view"><TasksPage /></RequireAuth> },
       { path: '/agenda', element: <RequireAuth perm="tasks.view"><AgendaPage /></RequireAuth> },
       { path: '/facturas', element: <RequireAuth perm="finance.view"><InvoicesPage /></RequireAuth> },
