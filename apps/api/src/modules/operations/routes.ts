@@ -5,6 +5,7 @@ import { ctxOf } from '../../lib/audit';
 import { prisma } from '../../lib/prisma';
 import { getClient } from '../clients/service';
 import * as ops from './service';
+import { CHECKLIST_KINDS, getChecklists, saveChecklist } from './checklists';
 import { planVisits, updateVisit } from './visits';
 
 type Id = { Params: { id: string } };
@@ -13,6 +14,14 @@ export async function operationRoutes(app: FastifyInstance) {
   const view = { preHandler: app.guard('operations.view') };
   const create = { preHandler: app.guard('operations.create') };
   const edit = { preHandler: app.guard('operations.edit') };
+
+  // Checklists / fases modelo dos serviços (obras, furos, limpeza, jardinagem).
+  app.get('/checklists', view, () => getChecklists());
+  app.put<{ Params: { kind: string } }>('/checklists/:kind', edit, (req) => {
+    const kind = z.enum(CHECKLIST_KINDS).parse(req.params.kind);
+    const b = z.object({ items: z.array(z.string().max(200)).max(100), applyToPlanned: z.boolean().optional() }).parse(req.body);
+    return saveChecklist(ctxOf(req), kind, b.items, b.applyToPlanned);
+  });
 
   // Obras (/projects) e furos (/boreholes): mesmas rotas.
   for (const [path, kind] of [['projects', 'Project'], ['boreholes', 'Borehole']] as const) {

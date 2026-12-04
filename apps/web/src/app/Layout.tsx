@@ -55,6 +55,7 @@ const NAV: Group[] = [
       { to: '/furos', label: 'Furos de água', perm: 'operations.view' },
       { to: '/limpeza', label: 'Limpeza', perm: 'operations.view' },
       { to: '/jardinagem', label: 'Jardinagem', perm: 'operations.view' },
+      { to: '/operacoes/checklists', label: 'Checklists dos serviços', perm: 'operations.view' },
     ],
   },
   {

@@ -110,6 +110,8 @@ function PlanForm({ c, onClose, onDone }: { c: Contract; onClose: () => void; on
 function VisitForm({ v, onClose, onSaved }: { v: Visit; onClose: () => void; onSaved: () => void }) {
   const { can } = useAuth();
   const [f, setF] = useState({ status: v.status, notes: v.notes ?? '', team: v.team ?? '', checklist: v.checklist });
+  const [extra, setExtra] = useState('');
+  const addExtra = () => { if (extra.trim()) { setF({ ...f, checklist: [...f.checklist, { item: extra.trim(), done: false }] }); setExtra(''); } };
   const [error, setError] = useState('');
   const submit = async (e: FormEvent) => {
     e.preventDefault();
@@ -126,7 +128,19 @@ function VisitForm({ v, onClose, onSaved }: { v: Visit; onClose: () => void; onS
         <Alert>{error}</Alert>
         <p className="text-sm text-slate-600">{formatDateTime(v.scheduledAt)} · {v.contract.title}{v.executedAt && ` · registada ${formatDateTime(v.executedAt)}`}</p>
         <Field label="Checklist">
-          <div className="space-y-1">{f.checklist.map((c, i) => <label key={c.item} className="flex items-center gap-2 text-sm"><input type="checkbox" checked={c.done} onChange={(e) => setF({ ...f, checklist: f.checklist.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)) })} /> {c.item}</label>)}</div>
+          <div className="space-y-1">{f.checklist.map((c, i) => (
+            <div key={i} className="flex items-center gap-2 text-sm">
+              <label className="flex flex-1 items-center gap-2"><input type="checkbox" checked={c.done} onChange={(e) => setF({ ...f, checklist: f.checklist.map((x, j) => (j === i ? { ...x, done: e.target.checked } : x)) })} /> {c.item}</label>
+              {can('operations.edit') && <button type="button" aria-label="Tirar desta visita" title="Tirar desta visita" className="cursor-pointer px-1 text-slate-400 hover:text-red-600" onClick={() => setF({ ...f, checklist: f.checklist.filter((_, j) => j !== i) })}>×</button>}
+            </div>
+          ))}</div>
+          {can('operations.edit') && (
+            <div className="mt-2 flex gap-2">
+              <Input placeholder="Acrescentar item só a esta visita…" value={extra} onChange={(e) => setExtra(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addExtra(); } }} />
+              <Button type="button" variant="secondary" onClick={addExtra}>Acrescentar</Button>
+            </div>
+          )}
         </Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Estado"><Select value={f.status} onChange={(e) => setF({ ...f, status: e.target.value as Visit['status'] })}>{Object.entries(VISIT_STATUS).map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></Field>

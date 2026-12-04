@@ -18,6 +18,7 @@ import { InboxPage } from '../modules/communication/InboxPage';
 import { HomePage } from '../modules/dashboard/Dashboards';
 import { AttendancePage, BankDetailsPage, EmployeeDetail, EmployeesList, LeavesPage, LoansPage, PayrollDetail, PayrollList } from '../modules/hr/HrPages';
 import { CleaningPage } from '../modules/operations/CleaningPage';
+import { ChecklistsPage } from '../modules/operations/ChecklistsPage';
 import { OperationDetail, OperationsList } from '../modules/operations/OperationsPages';
 import { FinancePage } from '../modules/finance/FinancePage';
 import { FinanceSettingsPage } from '../modules/finance/FinanceSettingsPage';
@@ -112,6 +113,7 @@ export const router = createBrowserRouter([
       { path: '/rh/coordenadas-bancarias', element: <RequireAuth perm="hr.view"><BankDetailsPage /></RequireAuth> },
       { path: '/limpeza', element: <RequireAuth perm="operations.view"><CleaningPage key="CLEANING" kind="CLEANING" /></RequireAuth> },
       { path: '/jardinagem', element: <RequireAuth perm="operations.view"><CleaningPage key="GARDENING" kind="GARDENING" /></RequireAuth> },
+      { path: '/operacoes/checklists', element: <RequireAuth perm="operations.view"><ChecklistsPage /></RequireAuth> },
       { path: '/documentos', element: <RequireAuth perm="documents.view"><DocumentsPage /></RequireAuth> },
       { path: '/juridico', element: <RequireAuth perm="documents.view"><DocumentsPage legal /></RequireAuth> },
       { path: '/tarefas', element: <RequireAuth perm="tasks.view"><TasksPage /></RequireAuth> },

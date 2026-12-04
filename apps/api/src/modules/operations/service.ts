@@ -57,9 +57,10 @@ export async function get(k: Kind, id: string) {
   return { ...o, costs: c, variance, variancePct: o.budget ? Math.round((c.total / o.budget) * 1000) / 10 : null };
 }
 
-/** Fases iniciais: obra → fases da proposta (se em fases); furo → etapas configuradas. */
+/** Fases iniciais: obra → fases da proposta (se em fases), senão as fases modelo; furo → etapas configuradas. */
 export async function defaultPhases(k: Kind, fromProposal?: { description: string; total: number }[]) {
-  if (k === 'Project') return (fromProposal ?? []).map((p, i) => ({ name: p.description, order: i + 1, budget: p.total }));
+  if (k === 'Project' && fromProposal?.length) return fromProposal.map((p, i) => ({ name: p.description, order: i + 1, budget: p.total }));
+  if (k === 'Project') return (await getSetting<string[]>('projects.phases', [])).map((name, i) => ({ name, order: i + 1 }));
   return (await getSetting<string[]>('boreholes.stages', [])).map((name, i) => ({ name, order: i + 1 }));
 }
 
