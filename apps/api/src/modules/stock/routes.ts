@@ -96,12 +96,15 @@ export async function stockRoutes(app: FastifyInstance) {
       ...(q.status ? { status: q.status } : { status: { not: 'WRITTEN_OFF' } }),
       ...(q.search && { OR: ['name', 'number', 'serialNumber', 'location', 'responsible'].map((f) => ({ [f]: { contains: q.search, mode: 'insensitive' as const } })) }),
     };
-    const [items, total, sum] = await Promise.all([
-      prisma.asset.findMany({ where, ...pageArgs(q, ['number', 'name', 'category', 'acquiredAt', 'value'], { number: 'asc' }) }),
+    const [items, total, all] = await Promise.all([
+      prisma.asset.findMany({ where, ...pageArgs(q, ['number', 'name', 'category', 'acquiredAt', 'value', 'quantity'], { number: 'asc' }) }),
       prisma.asset.count({ where }),
-      prisma.asset.aggregate({ where, _sum: { value: true } }),
+      prisma.asset.findMany({ where, select: { quantity: true, value: true } }),
     ]);
-    return { ...pageResult(items, total, q), totalValue: sum._sum.value ?? 0 };
+    // Valor total = soma de quantidade × valor unitário; unidades = soma das quantidades.
+    const totalValue = all.reduce((t, a) => t + a.quantity * a.value, 0);
+    const totalUnits = all.reduce((t, a) => t + a.quantity, 0);
+    return { ...pageResult(items, total, q), totalValue, totalUnits };
   });
   app.post('/assets', create, async (req) => {
     const d = assetSchema.parse(req.body);

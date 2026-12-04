@@ -11,7 +11,7 @@ import { DocumentsPanel } from '../documents/DocumentsPage';
 
 type Asset = {
   id: string; number: string; name: string; category: string; serialNumber: string | null; location: string | null; responsible: string | null;
-  acquiredAt: string | null; value: number; status: keyof typeof ASSET_STATUS; notes: string | null;
+  acquiredAt: string | null; quantity: number; value: number; status: keyof typeof ASSET_STATUS; notes: string | null;
 };
 const tone = (s: string) => (s === 'IN_USE' ? 'green' : s === 'IN_REPAIR' ? 'amber' : s === 'WRITTEN_OFF' ? 'red' : 'slate');
 
@@ -21,7 +21,7 @@ export function AssetsPage() {
   const categories = useAppSettings().data?.assetCategories ?? [];
   const [page, setPage] = useState(1);
   const [f, setF] = useState({ search: '', category: '', status: '' });
-  const list = useApi<Page<Asset> & { totalValue: number }>(`/stock/assets${toQuery({ page, ...f })}`);
+  const list = useApi<Page<Asset> & { totalValue: number; totalUnits: number }>(`/stock/assets${toQuery({ page, ...f })}`);
   const [editing, setEditing] = useState<Asset | 'new' | null>(null);
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => { setF({ ...f, [k]: e.target.value }); setPage(1); };
   return (
@@ -34,17 +34,17 @@ export function AssetsPage() {
         <Input placeholder="Nome, n.º, série, localização, responsável…" value={f.search} onChange={set('search')} />
         <Select value={f.category} onChange={set('category')}><option value="">Todas as categorias</option>{categories.map((c) => <option key={c} value={c}>{c}</option>)}</Select>
         <Select value={f.status} onChange={set('status')}><option value="">Activos (sem abatidos)</option>{Object.entries(ASSET_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
-        {list.data && <div className="self-center text-right text-sm text-slate-600">{list.data.total} bens · <b>{formatKz(list.data.totalValue)}</b></div>}
+        {list.data && <div className="self-center text-right text-sm text-slate-600">{list.data.totalUnits} {list.data.totalUnits === 1 ? 'bem' : 'bens'}{list.data.totalUnits !== list.data.total && ` em ${list.data.total} linhas`} · <b>{formatKz(list.data.totalValue)}</b></div>}
       </div>
       <Alert>{list.error}</Alert>
       <Card>
-        <Table head={['N.º', 'Bem', 'Categoria', 'Localização', 'Responsável', 'Aquisição', 'Valor', 'Estado']} empty={list.data?.items.length === 0}>
+        <Table head={['N.º', 'Bem', 'Categoria', 'Localização', 'Responsável', 'Aquisição', 'Qtd', 'Valor', 'Estado']} empty={list.data?.items.length === 0}>
           {list.data?.items.map((a) => (
             <tr key={a.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setEditing(a)}>
               <Td className="font-mono text-xs">{a.number}</Td>
               <Td className="font-medium">{a.name}{a.serialNumber && <div className="text-xs font-normal text-slate-500">{a.serialNumber}</div>}</Td>
               <Td>{a.category}</Td><Td>{a.location ?? '-'}</Td><Td>{a.responsible ?? '-'}</Td>
-              <Td>{a.acquiredAt ? formatDate(a.acquiredAt) : '-'}</Td><Td className="text-right">{formatKz(a.value)}</Td>
+              <Td>{a.acquiredAt ? formatDate(a.acquiredAt) : '-'}</Td><Td className="text-center">{a.quantity}</Td><Td className="text-right">{formatKz(a.quantity * a.value)}{a.quantity > 1 && <div className="text-xs text-slate-500">{formatKz(a.value)} / un.</div>}</Td>
               <Td><Badge tone={tone(a.status)}>{ASSET_STATUS[a.status]}</Badge></Td>
             </tr>
           ))}
@@ -60,12 +60,12 @@ function AssetForm({ asset, categories, onClose, onSaved }: { asset: Asset | nul
   const { can } = useAuth();
   const [f, setF] = useState({
     name: asset?.name ?? '', category: asset?.category ?? categories[0] ?? '', serialNumber: asset?.serialNumber ?? '', location: asset?.location ?? '', responsible: asset?.responsible ?? '',
-    acquiredAt: toDateInput(asset?.acquiredAt), value: asset?.value ?? 0, status: asset?.status ?? 'IN_USE', notes: asset?.notes ?? '',
+    acquiredAt: toDateInput(asset?.acquiredAt), quantity: asset?.quantity ?? 1, value: asset?.value ?? 0, status: asset?.status ?? 'IN_USE', notes: asset?.notes ?? '',
   });
   const [error, setError] = useState('');
   const [removing, setRemoving] = useState(false);
   const editable = asset ? can('stock.edit') : can('stock.create');
-  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: k === 'value' ? Number(e.target.value) : e.target.value });
+  const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: k === 'value' || k === 'quantity' ? Number(e.target.value) : e.target.value });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
@@ -90,7 +90,8 @@ function AssetForm({ asset, categories, onClose, onSaved }: { asset: Asset | nul
           <Field label="Localização"><Input value={f.location} onChange={set('location')} placeholder="Fábrica, escritório, obra…" /></Field>
           <Field label="Responsável"><Input value={f.responsible} onChange={set('responsible')} /></Field>
           <Field label="Data de aquisição"><Input type="date" value={f.acquiredAt} onChange={set('acquiredAt')} /></Field>
-          <Field label="Valor de aquisição (Kz)"><Input type="number" min={0} step={1} value={f.value} onChange={set('value')} /></Field>
+          <Field label="Quantidade (unidades iguais)"><Input type="number" min={1} step={1} required value={f.quantity} onChange={set('quantity')} /></Field>
+          <Field label={f.quantity > 1 ? `Valor por unidade (Kz) · total ${formatKz(f.quantity * f.value)}` : 'Valor de aquisição (Kz)'}><Input type="number" min={0} step={1} value={f.value} onChange={set('value')} /></Field>
           <Field label="Estado"><Select value={f.status} onChange={set('status')}>{Object.entries(ASSET_STATUS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
           <div className="sm:col-span-3"><Field label="Notas"><Textarea value={f.notes} onChange={set('notes')} /></Field></div>
         </fieldset>

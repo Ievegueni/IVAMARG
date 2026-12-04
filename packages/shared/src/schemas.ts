@@ -223,6 +223,7 @@ export const assetSchema = z.object({
   location: optText,
   responsible: optText,
   acquiredAt: optDate,
+  quantity: z.coerce.number().int().min(1, 'Quantidade mínima: 1').default(1),
   value: z.coerce.number().int().min(0).default(0),
   status: z.enum(keys(ASSET_STATUS)).default('IN_USE'),
   notes: optText,

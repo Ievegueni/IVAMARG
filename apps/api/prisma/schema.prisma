@@ -773,7 +773,8 @@ model Asset {
   location     String?
   responsible  String?
   acquiredAt   DateTime? @db.Date
-  value        Int       @default(0) // valor de aquisição (Kz)
+  quantity     Int       @default(1) // unidades iguais na mesma linha
+  value        Int       @default(0) // valor de aquisição por unidade (Kz); total = quantity × value
   status       String    @default("IN_USE") // IN_USE, IN_REPAIR, STORED, WRITTEN_OFF
   notes        String?
   createdById  String?
