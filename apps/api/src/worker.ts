@@ -2,6 +2,7 @@ import { Worker, type Processor } from 'bullmq';
 import { processMetaInbound } from './integrations/meta';
 import { processAlerts, scheduleAlerts } from './jobs/alerts';
 import { processBackup, scheduleBackup } from './jobs/backup';
+import { processEmailInbound, scheduleEmailInbound } from './jobs/email-inbound';
 import { processOutbound } from './jobs/outbound';
 import { processAutomation } from './modules/communication/automations';
 import { processVendus } from './modules/invoices/service';
@@ -16,6 +17,7 @@ const processors: Partial<Record<QueueName, Processor>> = {
   automations: processAutomation,
   reports: processReport,
   backup: processBackup,
+  'email-inbound': processEmailInbound,
 };
 
 const workers = Object.entries(processors).map(([name, fn]) => {
@@ -25,6 +27,7 @@ const workers = Object.entries(processors).map(([name, fn]) => {
 });
 await scheduleAlerts();
 await scheduleBackup();
+await scheduleEmailInbound();
 console.log(`Worker activo: ${Object.keys(processors).join(', ')}`);
 
 process.on('SIGTERM', async () => {

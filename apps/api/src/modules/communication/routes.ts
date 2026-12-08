@@ -10,6 +10,8 @@ import { isEnabled } from '../../lib/settings';
 import { getClient } from '../clients/service';
 import { accountPublic, credsFor, emailAccountPublic, findOrCreateConversation, listDepartments, pickAccountFor, pickEmailAccountFor } from './accounts';
 import { testAccount } from '../../lib/mailer';
+import { testImap } from '../../jobs/email-inbound';
+import { signedUrl } from '../../lib/storage';
 import * as calls from './calls';
 import * as comms from './service';
 
@@ -52,6 +54,7 @@ export async function communicationRoutes(app: FastifyInstance) {
     const m = await prisma.message.findUnique({ where: { id: req.params.id }, include: { conversation: true } });
     if (!m?.mediaId) throw notFound('Media');
     await comms.getConversation(req.currentUser!, m.conversationId); // valida acesso
+    if (m.conversation.channel === 'EMAIL') return reply.redirect(signedUrl(m.mediaId, 300, m.body ?? undefined)); // anexo guardado por nós
     if (m.conversation.channel !== 'WHATSAPP') return reply.redirect(m.mediaId); // Messenger/IG: URL directo
     const { accessToken } = await credsFor(m.conversation.accountId);
     if (!accessToken) throw new AppError(503, 'NOT_CONFIGURED', 'WhatsApp não configurado');
@@ -106,7 +109,11 @@ export async function communicationRoutes(app: FastifyInstance) {
   });
 
   // ── Contas de email por departamento ──
-  const withPass = <T extends { smtpPass: string | null }>({ smtpPass, ...a }: T) => ({ ...a, hasPassword: !!smtpPass });
+  const withPass = <T extends { smtpPass: string | null; imapPass: string | null }>({ smtpPass, imapPass, ...a }: T) => ({ ...a, hasPassword: !!smtpPass, hasImapPassword: !!imapPass });
+  const secret = { smtpPass: true, imapPass: true } as const;
+  const checkImap = (d: { imapEnabled?: boolean; imapHost?: string | null }, current?: { imapHost: string | null }) => {
+    if (d.imapEnabled && !(d.imapHost ?? current?.imapHost)) throw new AppError(400, 'IMAP_HOST_REQUIRED', 'Indique o servidor IMAP para receber emails');
+  };
   /** ?mine=1: só as contas que o utilizador pode usar (administrador: todas as activas; restantes: as do seu departamento). */
   app.get<{ Querystring: { mine?: string } }>('/email-accounts', view, async (req) => {
     const u = req.currentUser!;
@@ -114,7 +121,7 @@ export async function communicationRoutes(app: FastifyInstance) {
     if (mine && !u.isAdmin && !u.department) return [];
     const rows = await prisma.emailAccount.findMany({
       where: mine ? { active: true, ...(!u.isAdmin && { department: { equals: u.department!, mode: 'insensitive' as const } }) } : {},
-      select: { ...emailAccountPublic, smtpPass: true },
+      select: { ...emailAccountPublic, ...secret },
       orderBy: [{ department: 'asc' }, { name: 'asc' }],
     });
     return rows.map(withPass);
@@ -124,19 +131,23 @@ export async function communicationRoutes(app: FastifyInstance) {
   app.post('/email-accounts', cfg, async (req) => {
     const d = emailAccountSchema.parse(req.body);
     if (await prisma.emailAccount.findUnique({ where: { fromEmail: d.fromEmail } })) throw new AppError(409, 'EMAIL_EXISTS', 'Já existe uma conta com este email');
-    const a = await prisma.emailAccount.create({ data: { ...d, smtpPass: d.smtpPass ?? null }, select: { ...emailAccountPublic, smtpPass: true } });
+    checkImap(d);
+    const a = await prisma.emailAccount.create({ data: { ...d, smtpPass: d.smtpPass ?? null, imapPass: d.imapPass ?? null }, select: { ...emailAccountPublic, ...secret } });
     if (a.isDefault) await clearOtherDefaults(a.id);
     await audit(ctxOf(req), { entity: 'EmailAccount', entityId: a.id, action: 'create', after: withPass(a) });
     return withPass(a);
   });
   app.patch<Id>('/email-accounts/:id', cfg, async (req) => {
-    const before = await prisma.emailAccount.findUnique({ where: { id: req.params.id }, select: { ...emailAccountPublic, smtpPass: true } });
+    const before = await prisma.emailAccount.findUnique({ where: { id: req.params.id }, select: { ...emailAccountPublic, ...secret } });
     if (!before) throw notFound('Conta de email');
     const d = emailAccountSchema.partial().parse(req.body);
     if (d.fromEmail && d.fromEmail !== before.fromEmail && (await prisma.emailAccount.findUnique({ where: { fromEmail: d.fromEmail } }))) throw new AppError(409, 'EMAIL_EXISTS', 'Já existe uma conta com este email');
-    const after = await prisma.emailAccount.update({ where: { id: before.id }, data: d, select: { ...emailAccountPublic, smtpPass: true } });
+    checkImap(d, before);
+    // mudar o servidor/conta IMAP recomeça a leitura (últimos 7 dias); qualquer mudança limpa o erro para nova tentativa
+    const mailboxChanged = (d.imapHost !== undefined && d.imapHost !== before.imapHost) || (d.imapUser !== undefined && d.imapUser !== before.imapUser) || (d.imapPort !== undefined && d.imapPort !== before.imapPort);
+    const after = await prisma.emailAccount.update({ where: { id: before.id }, data: { ...d, imapError: null, ...(mailboxChanged && { imapUidValidity: null, imapLastUid: null }) }, select: { ...emailAccountPublic, ...secret } });
     if (after.isDefault) await clearOtherDefaults(after.id);
-    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: before.id, action: d.smtpPass ? 'update+password' : 'update', before: withPass(before), after: withPass(after) });
+    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: before.id, action: d.smtpPass || d.imapPass ? 'update+password' : 'update', before: withPass(before), after: withPass(after) });
     return withPass(after);
   });
   /** Envia um email de teste pela conta (liga ao SMTP agora; o erro do servidor volta tal como vem). */
@@ -151,6 +162,22 @@ export async function communicationRoutes(app: FastifyInstance) {
     }
     await audit(ctxOf(req), { entity: 'EmailAccount', entityId: a.id, action: 'test', after: { to } });
     return { ok: true };
+  });
+
+  /** Testa a receção (IMAP): entra na caixa e devolve quantos emails há na INBOX. Não lê nem marca nada. */
+  app.post<Id>('/email-accounts/:id/test-imap', cfg, async (req) => {
+    const a = await prisma.emailAccount.findUnique({ where: { id: req.params.id } });
+    if (!a) throw notFound('Conta de email');
+    if (!a.imapHost) throw new AppError(400, 'IMAP_HOST_REQUIRED', 'Indique o servidor IMAP na conta');
+    let r: { messages: number };
+    try {
+      r = await testImap(a);
+    } catch (err) {
+      const e = err as { responseText?: string; message?: string };
+      throw new AppError(502, 'IMAP_FAILED', `Falhou: ${e.responseText || e.message || String(err)}`);
+    }
+    await audit(ctxOf(req), { entity: 'EmailAccount', entityId: a.id, action: 'test-imap', after: r });
+    return { ok: true, ...r };
   });
 
   // ── Templates e automações (backoffice) ──

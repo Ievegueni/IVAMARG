@@ -411,6 +411,12 @@ export const emailAccountSchema = z.object({
   smtpPort: z.coerce.number().int().min(1).max(65535).default(587),
   smtpUser: z.string().trim().optional().nullable().transform((v) => v || null),
   smtpPass: z.string().optional().transform((v) => v || undefined),
+  /** Receção por IMAP. Utilizador/palavra-passe vazios = os do SMTP. */
+  imapEnabled: z.boolean().default(false),
+  imapHost: z.string().trim().optional().nullable().transform((v) => v || null),
+  imapPort: z.coerce.number().int().min(1).max(65535).default(993),
+  imapUser: z.string().trim().optional().nullable().transform((v) => v || null),
+  imapPass: z.string().optional().transform((v) => v || undefined),
   isDefault: z.boolean().default(false),
   active: z.boolean().default(true),
 });

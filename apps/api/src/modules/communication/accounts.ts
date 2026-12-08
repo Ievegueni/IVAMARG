@@ -12,8 +12,8 @@ import type { PublicUser } from '../users/service';
 
 /** Campos públicos (o token nunca sai pela API). */
 export const accountPublic = { id: true, name: true, department: true, phoneNumberId: true, displayPhone: true, active: true, createdAt: true, updatedAt: true } as const;
-/** Campos públicos da conta de email (a palavra-passe nunca sai; hasPassword calcula-se à parte). */
-export const emailAccountPublic = { id: true, name: true, department: true, fromName: true, fromEmail: true, smtpHost: true, smtpPort: true, smtpUser: true, isDefault: true, active: true, createdAt: true, updatedAt: true } as const;
+/** Campos públicos da conta de email (as palavras-passe nunca saem; hasPassword/hasImapPassword calculam-se à parte). */
+export const emailAccountPublic = { id: true, name: true, department: true, fromName: true, fromEmail: true, smtpHost: true, smtpPort: true, smtpUser: true, imapEnabled: true, imapHost: true, imapPort: true, imapUser: true, imapCheckedAt: true, imapError: true, isDefault: true, active: true, createdAt: true, updatedAt: true } as const;
 
 const sameDept = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.trim().toLowerCase() === b.trim().toLowerCase();
 

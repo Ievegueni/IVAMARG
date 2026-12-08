@@ -1210,6 +1210,8 @@ model Message {
   conversation   Conversation     @relation(fields: [conversationId], references: [id])
   direction      MessageDirection
   type           String           @default("TEXT") // TEXT, IMAGE, DOCUMENT, AUDIO, VIDEO, TEMPLATE, NOTE
+  /// Assunto (só email).
+  subject        String?
   body           String?
   mediaId        String? // id do media na Meta (recebidos)
   mediaUrl       String? // enviado por link
@@ -1271,6 +1273,17 @@ model EmailAccount {
   smtpPass      String?
   isDefault     Boolean        @default(false)
   active        Boolean        @default(true)
+  /// Receção por IMAP: o worker lê a caixa (sem marcar como lida) e cria conversas na Caixa de entrada.
+  imapEnabled     Boolean   @default(false)
+  imapHost        String?
+  imapPort        Int       @default(993)
+  /// null = usa o utilizador/palavra-passe do SMTP.
+  imapUser        String?
+  imapPass        String?
+  imapUidValidity BigInt?
+  imapLastUid     Int?
+  imapCheckedAt   DateTime?
+  imapError       String?
   conversations Conversation[]
   automations   Automation[]
   createdAt     DateTime       @default(now())

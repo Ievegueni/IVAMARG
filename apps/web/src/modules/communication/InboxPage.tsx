@@ -13,7 +13,7 @@ type ConvRow = {
   id: string; channel: Channel; externalId: string; contactName: string | null; clientId: string | null; clientName: string | null; status: keyof typeof CONVERSATION_STATUS;
   unread: number; lastMessageAt: string; assignee: { id: string; name: string } | null; account: WaAccount | null; emailAccount: Pick<EmailAccount, 'id' | 'name' | 'department' | 'fromEmail'> | null; messages: { body: string | null; direction: string; type: string }[];
 };
-type Msg = { id: string; direction: 'IN' | 'OUT' | 'NOTE'; type: string; body: string | null; mediaId: string | null; mediaUrl: string | null; status: string; error: string | null; createdAt: string; userName: string | null };
+type Msg = { id: string; direction: 'IN' | 'OUT' | 'NOTE'; type: string; subject: string | null; body: string | null; mediaId: string | null; mediaUrl: string | null; status: string; error: string | null; createdAt: string; userName: string | null };
 type Conv = Omit<ConvRow, 'messages'> & {
   client: { id: string; name: string } | null; messages: Msg[]; sandbox: boolean; callConsentAt: string | null;
   policy: { freeform: boolean; template: boolean; blocked: boolean; closesAt: string | null };
@@ -21,7 +21,7 @@ type Conv = Omit<ConvRow, 'messages'> & {
 /** Número WhatsApp de um departamento. */
 export type WaAccount = { id: string; name: string; department: string; displayPhone: string | null; phoneNumberId?: string; active?: boolean };
 /** Conta de email de um departamento (a palavra-passe nunca chega ao browser). */
-export type EmailAccount = { id: string; name: string; department: string; fromName: string | null; fromEmail: string; smtpHost: string; smtpPort: number; smtpUser: string | null; hasPassword: boolean; isDefault: boolean; active: boolean };
+export type EmailAccount = { id: string; name: string; department: string; fromName: string | null; fromEmail: string; smtpHost: string; smtpPort: number; smtpUser: string | null; hasPassword: boolean; imapEnabled: boolean; imapHost: string | null; imapPort: number; imapUser: string | null; hasImapPassword: boolean; imapCheckedAt: string | null; imapError: string | null; isDefault: boolean; active: boolean };
 /** Contas de email que o utilizador pode usar (administrador: todas as activas). */
 export const useMyEmailAccounts = () => useApi<EmailAccount[]>('/communication/email-accounts?mine=1');
 /** Números que o utilizador pode usar (administrador: todos). */
@@ -173,9 +173,16 @@ export function ConversationView({ id, onBack, onChanged }: { id: string; onBack
           <div key={m.id} className={`flex ${m.direction === 'IN' ? 'justify-start' : 'justify-end'}`}>
             <div className={`max-w-[80%] rounded-2xl px-3 py-2 text-sm shadow-sm ${m.direction === 'IN' ? 'bg-white' : m.direction === 'NOTE' ? 'border border-amber-200 bg-amber-50' : 'bg-brand-600 text-white'}`}>
               {m.direction === 'NOTE' && <div className="mb-0.5 text-[11px] font-medium text-amber-700">Nota interna</div>}
-              {m.mediaId && <a className="underline" href={`/api/communication/messages/${m.id}/media`} target="_blank">[{m.type.toLowerCase()}]</a>}
-              {m.mediaUrl && <a className="underline" href={m.mediaUrl} target="_blank">[anexo]</a>}
-              <div className="whitespace-pre-line">{m.body}</div>
+              {m.subject && <div className="mb-1 font-semibold">{m.subject}</div>}
+              {m.mediaId && c.channel === 'EMAIL' ? (
+                <a className="underline" href={`/api/communication/messages/${m.id}/media`} target="_blank">📎 {m.body ?? 'anexo'}</a>
+              ) : (
+                <>
+                  {m.mediaId && <a className="underline" href={`/api/communication/messages/${m.id}/media`} target="_blank">[{m.type.toLowerCase()}]</a>}
+                  {m.mediaUrl && <a className="underline" href={m.mediaUrl} target="_blank">[anexo]</a>}
+                  <div className="whitespace-pre-line">{m.body}</div>
+                </>
+              )}
               <div className={`mt-1 text-[10px] ${m.direction === 'OUT' ? 'text-white/70' : 'text-slate-400'}`}>
                 {formatDateTime(m.createdAt)}{m.userName && ` · ${m.userName}`}{m.direction === 'OUT' && ` · ${STATUS_LABEL[m.status] ?? m.status}`}{m.type === 'TEMPLATE' && ' · template'}
               </div>

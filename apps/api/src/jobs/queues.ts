@@ -3,7 +3,7 @@ import { Redis } from 'ioredis';
 import { env } from '../lib/env';
 
 // CLAUDE.md §8
-export type QueueName = 'vendus' | 'meta-inbound' | 'outbound' | 'automations' | 'alerts' | 'reports' | 'backup';
+export type QueueName = 'vendus' | 'meta-inbound' | 'outbound' | 'automations' | 'alerts' | 'reports' | 'backup' | 'email-inbound';
 
 let connection: Redis | undefined;
 export const redis = () => (connection ??= new Redis(env.REDIS_URL, { maxRetriesPerRequest: null }));

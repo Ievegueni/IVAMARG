@@ -269,6 +269,7 @@ Repositório central de documentos da empresa e dos processos.
 - Conversa única por `(canal, contacto)`; match de cliente por telefone normalizado (WhatsApp/SMS), email, ou `ExternalRef` (Messenger/Instagram). Sem match → cliente com tag `lead`. Atribuída ao comercial do cliente, ou a quem responde primeiro.
 - Webhooks idempotentes (`Message.externalId` único). Estados de entrega (sent/delivered/read) actualizam a mensagem.
 - Parâmetros do template WhatsApp = valores das variáveis pela ordem em que aparecem no texto (`Message.templateVars`).
+- Email recebido por IMAP (`EmailAccount.imapEnabled`; utilizador/palavra-passe vazios = os do SMTP): fila `email-inbound` de minuto a minuto lê a INBOX só em leitura (nada é marcado como lido), progresso em `imapUidValidity`/`imapLastUid`; 1.ª leitura = últimos 7 dias. Conversa por (remetente, conta), `Message.subject`, anexos guardados em `storage` (`mediaId` = chave). Newsletters (`List-*`), `Auto-Submitted`, `Precedence: bulk` e cópias da própria conta ficam de fora. Falha de ligação: `imapError` + aviso aos admins só quando começa. Respostas saem com `Re: <assunto>` e `In-Reply-To`.
 - Email: só envio a partir da plataforma (sem recepção/IMAP).
 - **Futurix:** formato do pedido (`POST` JSON `{sender, to, message}` com Bearer) assumido — validar.
 

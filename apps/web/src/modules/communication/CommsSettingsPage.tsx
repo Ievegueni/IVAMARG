@@ -1,4 +1,4 @@
-import { AUTOMATION_RECIPIENT, AUTOMATION_TRIGGERS, CHANNELS, TEMPLATE_VARIABLES, type Channel } from '@ivamarg/shared';
+import { AUTOMATION_RECIPIENT, AUTOMATION_TRIGGERS, CHANNELS, formatDateTime, TEMPLATE_VARIABLES, type Channel } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { useAuth } from '../../app/auth';
 import { Alert, Badge, Button, Card, Field, Input, Modal, PageHeader, Select, Table, Tabs, Td, Textarea } from '../../components/ui';
@@ -95,18 +95,25 @@ function Emails() {
     <Card>
       <div className="flex items-center justify-between gap-4 p-4">
         <p className="text-sm text-slate-500">
-          Cada departamento envia do seu email. As conversas de email de uma conta só são vistas pelos administradores e pelos utilizadores desse departamento (Utilizadores → Departamento).
+          Cada departamento envia do seu email e, com a receção ligada, os emails que chegam à caixa aparecem na Caixa de entrada (verificação de minuto a minuto; nada é apagado nem marcado como lido no servidor).
+           As conversas de email de uma conta só são vistas pelos administradores e pelos utilizadores desse departamento (Utilizadores → Departamento).
           A <strong>conta do sistema</strong> envia a recuperação de palavra-passe, os alertas e as notificações, e serve os departamentos sem conta própria.
         </p>
         {editable && <Button className="shrink-0" onClick={() => setEditing('new')}>Nova conta</Button>}
       </div>
-      <Table head={['Departamento', 'Nome', 'Remetente', 'Servidor', 'Estado', '']} empty={list.data?.length === 0}>
+      <Table head={['Departamento', 'Nome', 'Remetente', 'Servidor', 'Receção', 'Estado', '']} empty={list.data?.length === 0}>
         {list.data?.map((a) => (
           <tr key={a.id}>
             <Td className="font-medium">{a.department}{a.isDefault && <span className="ml-2"><Badge tone="amber">Sistema</Badge></span>}</Td>
             <Td>{a.name}</Td>
             <Td>{a.fromName && <span className="block">{a.fromName}</span>}<span className="text-xs text-slate-500">{a.fromEmail}</span></Td>
             <Td className="font-mono text-xs">{a.smtpHost}:{a.smtpPort}</Td>
+            <Td className="text-xs">
+              {!a.imapEnabled ? <span className="text-slate-400">Desligada</span>
+                : a.imapError ? <span className="text-red-600" title={a.imapError}><Badge tone="red">Erro</Badge> <span className="block max-w-56 truncate">{a.imapError}</span></span>
+                : a.imapCheckedAt ? <span><Badge tone="green">A receber</Badge><span className="block text-slate-500">vista {formatDateTime(a.imapCheckedAt)}</span></span>
+                : <span className="text-slate-500">À espera da 1.ª leitura</span>}
+            </Td>
             <Td>{a.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}</Td>
             <Td>
               {editable && (
@@ -131,6 +138,7 @@ function EmailForm({ a, onClose, onSaved }: { a: EmailAccount | null; onClose: (
   const [f, setF] = useState({
     name: a?.name ?? '', department: a?.department ?? '', fromName: a?.fromName ?? '', fromEmail: a?.fromEmail ?? '',
     smtpHost: a?.smtpHost ?? '', smtpPort: String(a?.smtpPort ?? 587), smtpUser: a?.smtpUser ?? '', smtpPass: '',
+    imapEnabled: a?.imapEnabled ?? false, imapHost: a?.imapHost ?? '', imapPort: String(a?.imapPort ?? 993), imapUser: a?.imapUser ?? '', imapPass: '',
     isDefault: a?.isDefault ?? false, active: a?.active ?? true,
   });
   const [error, setError] = useState('');
@@ -138,7 +146,7 @@ function EmailForm({ a, onClose, onSaved }: { a: EmailAccount | null; onClose: (
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      const body = { ...f, smtpPort: Number(f.smtpPort) };
+      const body = { ...f, smtpPort: Number(f.smtpPort), imapPort: Number(f.imapPort) };
       await api(a ? `/communication/email-accounts/${a.id}` : '/communication/email-accounts', { method: a ? 'PATCH' : 'POST', body });
       onSaved();
     } catch (err) {
@@ -162,6 +170,18 @@ function EmailForm({ a, onClose, onSaved }: { a: EmailAccount | null; onClose: (
           <Field label="Utilizador SMTP"><Input autoComplete="off" value={f.smtpUser} onChange={set('smtpUser')} placeholder="normalmente o próprio email" /></Field>
           <Field label={a?.hasPassword ? 'Palavra-passe (vazio = manter a actual)' : 'Palavra-passe'}><Input type="password" autoComplete="new-password" value={f.smtpPass} onChange={set('smtpPass')} /></Field>
         </div>
+        <fieldset className="space-y-3 rounded-lg border border-slate-200 p-3">
+          <label className="flex items-center gap-2 text-sm font-medium"><input type="checkbox" checked={f.imapEnabled} onChange={(e) => setF({ ...f, imapEnabled: e.target.checked, imapHost: f.imapHost || (e.target.checked ? f.smtpHost : '') })} /> Receber emails (IMAP) na Caixa de entrada</label>
+          {f.imapEnabled && (
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Servidor IMAP"><Input required value={f.imapHost} onChange={set('imapHost')} placeholder="mail.ivamarg.co.ao" /></Field>
+              <Field label="Porta (993 = SSL)"><Input required inputMode="numeric" value={f.imapPort} onChange={set('imapPort')} /></Field>
+              <Field label="Utilizador IMAP (vazio = o do SMTP)"><Input autoComplete="off" value={f.imapUser} onChange={set('imapUser')} /></Field>
+              <Field label={a?.hasImapPassword ? 'Palavra-passe IMAP (vazio = manter a actual)' : 'Palavra-passe IMAP (vazio = a do SMTP)'}><Input type="password" autoComplete="new-password" value={f.imapPass} onChange={set('imapPass')} /></Field>
+              <p className="text-xs text-slate-500 sm:col-span-2">Na primeira leitura entram os emails dos últimos 7 dias. Newsletters, respostas automáticas e devoluções ficam de fora.</p>
+            </div>
+          )}
+        </fieldset>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Conta do sistema (palavra-passe, alertas, notificações e departamentos sem conta)</label>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activa</label>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
@@ -175,6 +195,18 @@ function EmailTest({ a, onClose }: { a: EmailAccount; onClose: () => void }) {
   const [to, setTo] = useState(user?.email ?? '');
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
+  const testImap = async () => {
+    setBusy(true);
+    setMsg(undefined);
+    try {
+      const r = await api<{ messages: number }>(`/communication/email-accounts/${a.id}/test-imap`, { method: 'POST', body: {} });
+      setMsg({ tone: 'success', text: `Receção OK: entrou na caixa (${r.messages} emails na caixa de entrada).` });
+    } catch (err) {
+      setMsg({ tone: 'error', text: errMsg(err) });
+    } finally {
+      setBusy(false);
+    }
+  };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
@@ -193,7 +225,7 @@ function EmailTest({ a, onClose }: { a: EmailAccount; onClose: () => void }) {
       <form onSubmit={submit} className="space-y-4">
         {msg && <Alert tone={msg.tone}>{msg.text}</Alert>}
         <Field label="Enviar para"><Input required type="email" value={to} onChange={(e) => setTo(e.target.value)} /></Field>
-        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Fechar</Button><Button type="submit" disabled={busy}>{busy ? 'A enviar…' : 'Enviar teste'}</Button></div>
+        <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Fechar</Button>{a.imapEnabled && <Button type="button" variant="secondary" disabled={busy} onClick={testImap}>Testar receção</Button>}<Button type="submit" disabled={busy}>{busy ? 'A testar…' : 'Enviar teste'}</Button></div>
       </form>
     </Modal>
   );

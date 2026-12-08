@@ -106,6 +106,67 @@ export async function matchOrCreateClient(tx: Prisma.TransactionClient, channel:
   return { client, created: true };
 }
 
+export type InboundMessage = { type: string; body?: string | null; subject?: string | null; mediaId?: string | null; externalId: string };
+export type Inbound = {
+  channel: Channel;
+  /** Contacto como chegou (telefone, email, id do canal), usado para encontrar/criar o cliente. */
+  from: string;
+  /** Chave da conversa (telefone normalizado, email em minúsculas…). */
+  externalId: string;
+  name?: string | null;
+  accountId?: string | null;
+  emailAccountId?: string | null;
+  at: Date;
+  /** Uma ou mais mensagens do mesmo contacto (ex.: email + anexos). */
+  messages: InboundMessage[];
+};
+
+/** Grava mensagens recebidas: conversa (criada se nova), cliente (lead se novo), linha temporal e notificação. */
+export async function storeInbound(ev: Inbound) {
+  const accountId = ev.accountId ?? null;
+  const emailAccountId = ev.emailAccountId ?? null;
+  const first = ev.messages[0];
+  const preview = first.subject ? `${first.subject}${first.body ? `: ${first.body}` : ''}` : first.body;
+  const result = await prisma.$transaction(async (tx) => {
+    let conv = await findConversation(tx, { channel: ev.channel, externalId: ev.externalId, accountId, emailAccountId });
+    let leadCreated = false;
+    if (!conv || !conv.clientId) {
+      const m = await matchOrCreateClient(tx, ev.channel, ev.from, ev.name ?? undefined);
+      leadCreated = m.created;
+      conv = conv
+        ? await tx.conversation.update({ where: { id: conv.id }, data: { clientId: m.client.id } })
+        : await tx.conversation.create({ data: { channel: ev.channel, externalId: ev.externalId, accountId, emailAccountId, contactName: ev.name, clientId: m.client.id, assigneeId: await ownerInDepartment(m.client.ownerId, accountId, emailAccountId) } });
+    }
+    for (const msg of ev.messages) {
+      await tx.message.create({
+        data: { conversationId: conv.id, direction: 'IN', type: msg.type, subject: msg.subject, body: msg.body, mediaId: msg.mediaId, externalId: msg.externalId, status: 'RECEIVED', createdAt: ev.at },
+      });
+    }
+    const updated = await tx.conversation.update({
+      where: { id: conv.id },
+      data: { lastInboundAt: ev.at, lastMessageAt: ev.at, unread: { increment: 1 }, status: 'OPEN', ...(ev.name && !conv.contactName && { contactName: ev.name }) },
+    });
+    await addTimeline(tx, {
+      clientId: conv.clientId!,
+      type: 'MESSAGE',
+      title: `${CHANNELS[ev.channel]} recebido${leadCreated ? ' (novo lead)' : ''}`,
+      body: preview?.slice(0, 300) ?? `[${first.type.toLowerCase()}]`,
+      entity: 'Conversation',
+      entityId: conv.id,
+      occurredAt: ev.at,
+    });
+    return { conv: updated, leadCreated };
+  });
+  const assignee = result.conv.assigneeId ? await filterByDepartment([result.conv.assigneeId], accountId, emailAccountId) : [];
+  const to = assignee.length ? assignee : await filterByDepartment(await usersWithPermission('communication.viewAll'), accountId, emailAccountId);
+  await notify(to, {
+    title: `${CHANNELS[ev.channel]}: ${ev.name ?? ev.from}${result.leadCreated ? ' (novo lead)' : ''}`,
+    body: preview?.slice(0, 140) ?? 'Nova mensagem',
+    link: `/comunicacao?c=${result.conv.id}`,
+  });
+  return result;
+}
+
 /** Webhook Meta (via fila meta-inbound): grava mensagens e estados. Idempotente (wamid/mid único). */
 export async function processInbound(payload: unknown) {
   let stored = 0;
@@ -126,42 +187,8 @@ export async function processInbound(payload: unknown) {
     if (await prisma.message.findUnique({ where: { externalId: ev.externalId } })) continue; // webhook repetido
     const externalId = ev.channel === 'WHATSAPP' ? normalizePhone(ev.from) : ev.from;
     const accountId = ev.channel === 'WHATSAPP' ? await accountIdByPhoneNumberId(ev.phoneNumberId) : null;
-    const result = await prisma.$transaction(async (tx) => {
-      let conv = await findConversation(tx, { channel: ev.channel, externalId, accountId });
-      let leadCreated = false;
-      if (!conv || !conv.clientId) {
-        const m = await matchOrCreateClient(tx, ev.channel, ev.from, ev.name);
-        leadCreated = m.created;
-        conv = conv
-          ? await tx.conversation.update({ where: { id: conv.id }, data: { clientId: m.client.id } })
-          : await tx.conversation.create({ data: { channel: ev.channel, externalId, accountId, contactName: ev.name, clientId: m.client.id, assigneeId: await ownerInDepartment(m.client.ownerId, accountId) } });
-      }
-      const msg = await tx.message.create({
-        data: { conversationId: conv.id, direction: 'IN', type: ev.type, body: ev.text, mediaId: ev.mediaId, externalId: ev.externalId, status: 'RECEIVED', createdAt: ev.at },
-      });
-      const updated = await tx.conversation.update({
-        where: { id: conv.id },
-        data: { lastInboundAt: ev.at, lastMessageAt: ev.at, unread: { increment: 1 }, status: 'OPEN', ...(ev.name && !conv.contactName && { contactName: ev.name }) },
-      });
-      await addTimeline(tx, {
-        clientId: conv.clientId!,
-        type: 'MESSAGE',
-        title: `${CHANNELS[ev.channel]} recebido${leadCreated ? ' (novo lead)' : ''}`,
-        body: ev.text?.slice(0, 300) ?? `[${ev.type.toLowerCase()}]`,
-        entity: 'Conversation',
-        entityId: conv.id,
-        occurredAt: ev.at,
-      });
-      return { conv: updated, msg, leadCreated };
-    });
+    await storeInbound({ channel: ev.channel, from: ev.from, externalId, name: ev.name, accountId, at: ev.at, messages: [{ type: ev.type, body: ev.text, mediaId: ev.mediaId, externalId: ev.externalId }] });
     stored++;
-    const assignee = result.conv.assigneeId ? await filterByDepartment([result.conv.assigneeId], result.conv.accountId) : [];
-    const to = assignee.length ? assignee : await filterByDepartment(await usersWithPermission('communication.viewAll'), result.conv.accountId);
-    await notify(to, {
-      title: `${CHANNELS[ev.channel]}: ${ev.name ?? ev.from}${result.leadCreated ? ' (novo lead)' : ''}`,
-      body: ev.text?.slice(0, 140) ?? 'Nova mensagem',
-      link: `/comunicacao?c=${result.conv.id}`,
-    });
   }
   return { stored };
 }
@@ -229,15 +256,24 @@ export async function deliverMessage(messageId: string, attempt: number, maxAtte
   try {
     if (!(await channelEnabled(c.channel))) throw new Error(`Canal ${CHANNELS[c.channel]} desactivado`);
     let externalId: string | undefined;
+    let sentSubject: string | null = null;
     const t = m.templateId ? await prisma.messageTemplate.findUnique({ where: { id: m.templateId } }) : null;
     if (c.channel === 'EMAIL') {
       // Sai pela conta de email do departamento da conversa (ou a do sistema).
       const { transport, from } = await senderFor(c.emailAccountId);
-      const subject = t?.subject ? renderTemplate(t.subject, await templateVars(c.clientId)) : `Mensagem de ${await getSetting('company.name', 'Ivamarg')}`;
+      // Resposta a um email recebido: "Re: <assunto>" e cabeçalhos In-Reply-To/References para o cliente ver tudo na mesma conversa.
+      const last = t?.subject ? null : await prisma.message.findFirst({ where: { conversationId: c.id, direction: 'IN', subject: { not: null } }, orderBy: { createdAt: 'desc' }, select: { subject: true, externalId: true } });
+      const subject = t?.subject
+        ? renderTemplate(t.subject, await templateVars(c.clientId))
+        : last?.subject
+          ? (/^re:/i.test(last.subject) ? last.subject : `Re: ${last.subject}`)
+          : `Mensagem de ${await getSetting('company.name', 'Ivamarg')}`;
+      const thread = last?.externalId?.startsWith('<') ? { inReplyTo: last.externalId, references: last.externalId } : {};
       const r = await logged('smtp', 'conversation.send', { to: c.externalId, subject, emailAccountId: c.emailAccountId }, () =>
-        transport.sendMail({ from, to: c.externalId, subject, text: m.body ?? '', ...(m.mediaUrl && { attachments: [{ path: m.mediaUrl }] }) }),
+        transport.sendMail({ from, to: c.externalId, subject, text: m.body ?? '', ...thread, ...(m.mediaUrl && { attachments: [{ path: m.mediaUrl }] }) }),
       );
       externalId = r.messageId;
+      sentSubject = subject;
     } else if (await sandbox()) {
       await logged(c.channel === 'SMS' ? 'futurix' : 'meta', 'send.simulated', { channel: c.channel, to: c.externalId, body: m.body }, async () => ({ simulated: true }));
       await prisma.message.update({ where: { id: m.id }, data: { status: 'SIMULATED' } });
@@ -252,7 +288,7 @@ export async function deliverMessage(messageId: string, attempt: number, maxAtte
         : c.channel === 'SMS' ? String((await sendSms(c.externalId, m.body ?? ''))?.id ?? '') || undefined
         : await sendPageMessage(c.externalId, out);
     }
-    await prisma.message.update({ where: { id: m.id }, data: { status: 'SENT', externalId: externalId || null } });
+    await prisma.message.update({ where: { id: m.id }, data: { status: 'SENT', externalId: externalId || null, ...(c.channel === 'EMAIL' && { subject: sentSubject }) } });
   } catch (err) {
     if (attempt + 1 >= maxAttempts || String(err).includes('desactivado')) {
       await prisma.message.update({ where: { id: m.id }, data: { status: 'FAILED', error: String((err as Error).message).slice(0, 300) } });
