@@ -106,8 +106,10 @@ export async function confirmInvestment(ctx: Ctx, id: string) {
     if (!i) throw notFound('Investimento');
     if (i.status !== 'PLANNED') throw new AppError(409, 'INVALID_STATE', 'Investimento já confirmado');
     const rows = schedule(i);
+    const sup = await tx.supplier.findUnique({ where: { id: i.supplierId }, select: { kind: true } });
     await tx.payable.createMany({
       data: rows.map((r) => ({
+        kind: sup?.kind === 'PROVIDER' ? 'PROVIDER' : 'SUPPLIER',
         supplierId: i.supplierId, categoryId: i.categoryId, businessLineId: i.businessLineId, investmentId: i.id, amount: r.amount, date: i.date, dueDate: r.dueDate, createdById: ctx.userId,
         description: `${i.number} ${i.description} - ${r.n === 0 ? 'Entrada' : `Prestação ${r.n}/${i.installments}`}`,
       })),

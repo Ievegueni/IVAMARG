@@ -3,6 +3,9 @@
 export const COMMISSION_BASE = { INVOICED: 'Valor facturado', RECEIVED: 'Valor recebido' } as const;
 export const COMMISSION_TYPE = { PERCENT: 'Percentagem', FIXED: 'Valor fixo' } as const;
 export const COMMISSION_STATUS = { CALCULATED: 'Calculada', APPROVED: 'Aprovada', PAID: 'Paga' } as const;
+/** Tipo de entidade a quem se paga: separa Fornecedores e Prestadores no Financeiro. */
+export const SUPPLIER_KIND = { SUPPLIER: 'Fornecedor', PROVIDER: 'Prestador de serviço', BOTH: 'Fornecedor e prestador' } as const;
+export const PAYABLE_KIND = { SUPPLIER: 'Fornecedores', PROVIDER: 'Prestadores de serviço' } as const;
 export const PAYMENT_METHODS = { TRANSFER: 'Transferência', CASH: 'Numerário', TPA: 'TPA / Multicaixa', CHEQUE: 'Cheque', OTHER: 'Outro' } as const;
 export const RECEIVABLE_STATUS = { OPEN: 'Em aberto', PARTIAL: 'Parcial', PAID: 'Pago', OVERDUE: 'Em atraso' } as const;
 

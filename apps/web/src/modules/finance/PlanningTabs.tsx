@@ -156,7 +156,7 @@ function InvestmentModal({ id, onClose, onChanged, onEdit }: { id: string; onClo
               ))}
             </Table>
           </Card>
-          {d.status !== 'PLANNED' && <p className="text-xs text-slate-500">Os pagamentos registam-se em <Link className="text-brand-600 hover:underline" to="/financeiro?tab=payables">Fornecedores e prestadores</Link> (procure por {d.number}).</p>}
+          {d.status !== 'PLANNED' && <p className="text-xs text-slate-500">Os pagamentos registam-se em <Link className="text-brand-600 hover:underline" to="/financeiro?tab=payables">Fornecedores</Link> ou Prestadores de serviço (procure por {d.number}).</p>}
           <div className="flex flex-wrap gap-2">
             {d.status === 'PLANNED' && can('finance.approve') && <Button onClick={() => setConfirm('confirm')}>Confirmar aquisição</Button>}
             {d.status === 'PLANNED' && can('finance.edit') && <Button variant="secondary" onClick={() => onEdit(d)}>Editar</Button>}

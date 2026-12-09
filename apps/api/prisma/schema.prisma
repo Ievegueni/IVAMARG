@@ -685,6 +685,7 @@ model Supplier {
   email       String?
   address     String?
   notes       String?
+  kind        String       @default("SUPPLIER") // SUPPLIER (mercadoria) | PROVIDER (prestador de serviço) | BOTH
   purchases   Purchase[]
   stageLogs   StageLog[]
   payables    Payable[]
@@ -1707,6 +1708,7 @@ model Payable {
   date           DateTime          @db.Date
   dueDate        DateTime?         @db.Date
   businessLineId String?
+  kind           String            @default("SUPPLIER") // separador do Financeiro: SUPPLIER (fornecedores) | PROVIDER (prestadores)
   entity         String? // centro de custo, como em FinancialEntry
   entityId       String?
   payments       SupplierPayment[]
@@ -1720,6 +1722,7 @@ model Payable {
 
   @@index([supplierId])
   @@index([dueDate])
+  @@index([kind])
 }
 
 model SupplierPayment {

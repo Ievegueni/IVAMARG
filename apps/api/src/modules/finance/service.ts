@@ -84,10 +84,22 @@ export async function cancelPayment(ctx: Ctx, paymentId: string) {
 // ─── Fornecedores e prestadores: compras e dívidas ───
 
 /** Fornecedores/prestadores com o saldo em dívida e o vencido. */
-export async function listSuppliers(q: ListQuery) {
-  const where: Prisma.SupplierWhereInput = { deletedAt: null, ...(q.search && { OR: [{ name: { contains: q.search, mode: 'insensitive' } }, { nif: { contains: q.search } }] }) };
+/** Entidades de um separador: as desse tipo e as "Ambos". */
+export const supplierKinds = (kind?: string) => (kind === 'SUPPLIER' || kind === 'PROVIDER' ? { kind: { in: [kind, 'BOTH'] } } : {});
+
+/**
+ * Ao mudar o tipo da entidade, as dívidas dela mudam de separador: Prestador leva as que não vêm
+ * de compras de stock; Fornecedor leva todas; "Ambos" deixa cada dívida onde está.
+ */
+export async function syncPayableKinds(supplierId: string, kind: string | undefined) {
+  if (kind === 'SUPPLIER') await prisma.payable.updateMany({ where: { supplierId, kind: { not: 'SUPPLIER' } }, data: { kind: 'SUPPLIER' } });
+  if (kind === 'PROVIDER') await prisma.payable.updateMany({ where: { supplierId, kind: { not: 'PROVIDER' }, purchase: null }, data: { kind: 'PROVIDER' } });
+}
+
+export async function listSuppliers(q: ListQuery & { kind?: string }) {
+  const where: Prisma.SupplierWhereInput = { deletedAt: null, ...supplierKinds(q.kind), ...(q.search && { OR: [{ name: { contains: q.search, mode: 'insensitive' } }, { nif: { contains: q.search } }] }) };
   const [items, total] = await Promise.all([prisma.supplier.findMany({ where, ...pageArgs(q, ['name'], { name: 'asc' }) }), prisma.supplier.count({ where })]);
-  const open = await prisma.payable.findMany({ where: { deletedAt: null, supplierId: { in: items.map((s) => s.id) }, paid: { lt: prisma.payable.fields.amount } }, select: { supplierId: true, amount: true, paid: true, dueDate: true } });
+  const open = await prisma.payable.findMany({ where: { deletedAt: null, supplierId: { in: items.map((s) => s.id) }, paid: { lt: prisma.payable.fields.amount }, ...(q.kind && { kind: q.kind }) }, select: { supplierId: true, amount: true, paid: true, dueDate: true } });
   const now = today();
   return pageResult(items.map((s) => {
     const mine = open.filter((p) => p.supplierId === s.id);
@@ -95,9 +107,10 @@ export async function listSuppliers(q: ListQuery) {
   }), total, q);
 }
 
-export async function listPayables(q: ListQuery & { supplierId?: string; status?: string }) {
+export async function listPayables(q: ListQuery & { supplierId?: string; status?: string; kind?: string }) {
   const where: Prisma.PayableWhereInput = {
     deletedAt: null,
+    ...(q.kind && { kind: q.kind }),
     ...(q.supplierId && { supplierId: q.supplierId }),
     ...(q.status === 'PAID' && { paid: { gte: prisma.payable.fields.amount } }),
     ...((q.status === 'OPEN_ALL' || q.status === 'OVERDUE') && { paid: { lt: prisma.payable.fields.amount } }),
@@ -122,7 +135,11 @@ export async function createPayable(ctx: Ctx, d: z.output<typeof payableSchema>)
   const { paidNow, ...data } = d;
   const cat = await prisma.entryCategory.findFirst({ where: { id: d.categoryId, type: 'EXPENSE' } });
   if (!cat) throw new AppError(400, 'INVALID_CATEGORY', 'Categoria de despesa inválida');
-  const p = await prisma.payable.create({ data: { ...data, createdById: ctx.userId } });
+  const sup = await prisma.supplier.findFirst({ where: { id: d.supplierId, deletedAt: null }, select: { kind: true } });
+  if (!sup) throw notFound('Fornecedor / prestador');
+  // Sem separador indicado, segue o tipo da entidade ("Ambos" conta como fornecedor).
+  const kind = data.kind ?? (sup.kind === 'PROVIDER' ? 'PROVIDER' : 'SUPPLIER');
+  const p = await prisma.payable.create({ data: { ...data, kind, createdById: ctx.userId } });
   await audit(ctx, { entity: 'Payable', entityId: p.id, action: 'create', after: p });
   if (paidNow) await paySupplier(ctx, p.id, { amount: p.amount, method: paidNow.method, paidAt: p.date, reference: paidNow.reference });
   return getPayable(p.id);

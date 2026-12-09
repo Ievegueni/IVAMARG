@@ -8,6 +8,7 @@ import { pageArgs, pageResult } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { nextNumber } from '../../lib/sequence';
 import * as stock from './service';
+import { syncPayableKinds } from '../finance/service';
 
 type Id = { Params: { id: string } };
 
@@ -133,8 +134,9 @@ export async function stockRoutes(app: FastifyInstance) {
 
   // ── Fornecedores ──
   app.get('/suppliers', view, async (req) => {
-    const q = listQuerySchema.parse(req.query);
-    const where = { deletedAt: null, ...(q.search && { name: { contains: q.search, mode: 'insensitive' as const } }) };
+    const q = listQuerySchema.extend({ kind: z.string().optional() }).parse(req.query);
+    // Por omissão (Stock → Fornecedores, compras): só fornecedores de mercadoria e "Ambos"; kind=all lista todos.
+    const where = { deletedAt: null, ...(q.kind !== 'all' && { kind: { in: ['SUPPLIER', 'BOTH'] } }), ...(q.search && { name: { contains: q.search, mode: 'insensitive' as const } }) };
     const [items, total] = await Promise.all([prisma.supplier.findMany({ where, ...pageArgs(q, ['name'], { name: 'asc' }) }), prisma.supplier.count({ where })]);
     return pageResult(items, total, q);
   });
@@ -147,6 +149,7 @@ export async function stockRoutes(app: FastifyInstance) {
     const before = await prisma.supplier.findFirst({ where: { id: req.params.id, deletedAt: null } });
     if (!before) throw notFound('Fornecedor');
     const after = await prisma.supplier.update({ where: { id: before.id }, data: supplierSchema.partial().parse(req.body) });
+    if (after.kind !== before.kind) await syncPayableKinds(after.id, after.kind);
     await audit(ctxOf(req), { entity: 'Supplier', entityId: before.id, action: 'update', before, after });
     return after;
   });

@@ -63,6 +63,7 @@ export const ModelSelect = (p: { value: Opt | null; onChange: (o: (Opt & { raw: 
   <SearchSelect<ModelRow> path="/catalog" map={modelOpt} placeholder="Modelo do catálogo…" {...p} />
 );
 export type SupplierRow = { id: string; name: string; nif: string | null };
-export const SupplierSelect = (p: { value: Opt | null; onChange: (o: (Opt & { raw: SupplierRow }) | null) => void; disabled?: boolean }) => (
-  <SearchSelect<SupplierRow> path="/stock/suppliers" map={(s) => ({ id: s.id, label: s.name, hint: s.nif })} placeholder="Fornecedor…" {...p} />
+/** Por omissão só fornecedores de mercadoria (e "Ambos"); all = também prestadores (ex.: subcontratados). */
+export const SupplierSelect = ({ all, ...p }: { value: Opt | null; onChange: (o: (Opt & { raw: SupplierRow }) | null) => void; disabled?: boolean; all?: boolean }) => (
+  <SearchSelect<SupplierRow> path={all ? '/stock/suppliers?kind=all' : '/stock/suppliers'} map={(s) => ({ id: s.id, label: s.name, hint: s.nif })} placeholder="Fornecedor…" {...p} />
 );

@@ -1,4 +1,4 @@
-import { COMMISSION_STATUS, EXPENSE_NATURE, formatDate, formatKz, PAYMENT_METHODS, RECEIVABLE_STATUS, RECURRENCE } from '@ivamarg/shared';
+import { COMMISSION_STATUS, EXPENSE_NATURE, formatDate, formatKz, PAYMENT_METHODS, SUPPLIER_KIND, RECEIVABLE_STATUS, RECURRENCE } from '@ivamarg/shared';
 import { useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
@@ -21,13 +21,14 @@ export function FinancePage() {
   const tabs = ([
     can('finance.viewAll') && ['dash', 'Painel'],
     ['receivables', 'Contas a receber'],
-    can('finance.viewAll') && ['payables', 'Fornecedores e prestadores'],
+    can('finance.viewAll') && ['payables', 'Fornecedores'],
+    can('finance.viewAll') && ['providers', 'Prestadores de serviço'],
     can('finance.viewAll') && ['entries', 'Receitas e despesas'],
     (can('finance.viewAll') || can('finance.create')) && ['expenses', 'Despesas fixas e variáveis'],
     can('finance.viewAll') && ['investments', 'Investimentos'],
     can('finance.viewAll') && ['budget', 'Previsão anual'],
     ['commissions', 'Comissões'],
-  ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'entries' | 'expenses' | 'investments' | 'budget' | 'commissions', string][]);
+  ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'providers' | 'entries' | 'expenses' | 'investments' | 'budget' | 'commissions', string][]);
   const [tab, setTab] = useState(tabs.find((t) => t[0] === params.get('tab'))?.[0] ?? (params.get('status') ? 'receivables' : tabs[0][0]));
   return (
     <>
@@ -35,7 +36,8 @@ export function FinancePage() {
       <Tabs value={tab} onChange={setTab} tabs={tabs} />
       {tab === 'dash' && <FinanceDash />}
       {tab === 'receivables' && <Receivables initialStatus={params.get('status') ?? 'OPEN_ALL'} />}
-      {tab === 'payables' && <Payables />}
+      {tab === 'payables' && <Payables key="SUPPLIER" kind="SUPPLIER" />}
+      {tab === 'providers' && <Payables key="PROVIDER" kind="PROVIDER" />}
       {tab === 'entries' && <Entries pendingOnly={!!params.get('pendentes')} />}
       {tab === 'expenses' && <Entries expenses pendingOnly={!!params.get('pendentes')} />}
       {tab === 'investments' && <Investments />}
@@ -46,7 +48,7 @@ export function FinancePage() {
 }
 
 function FinanceDash() {
-  const r = useApi<{ yearTarget: number; yearIncome: number; openTotal: number; overdueTotal: number; aging: Record<string, number>; monthIncome: number; monthExpense: number; payablesOpen: number; payablesOverdue: number; commissions: Record<string, number>; topDebtors: { id: string; name: string; amount: number }[] }>('/finance/dashboard');
+  const r = useApi<{ yearTarget: number; yearIncome: number; openTotal: number; overdueTotal: number; aging: Record<string, number>; monthIncome: number; monthExpense: number; payablesOpen: number; payablesOverdue: number; suppliersOpen: number; suppliersOverdue: number; providersOpen: number; providersOverdue: number; commissions: Record<string, number>; topDebtors: { id: string; name: string; amount: number }[] }>('/finance/dashboard');
   if (r.error) return <Alert>{r.error}</Alert>;
   const d = r.data;
   if (!d) return <div className="text-slate-500">A carregar…</div>;
@@ -60,8 +62,10 @@ function FinanceDash() {
         {stat('Despesas este mês', d.monthExpense)}
         {stat('Comissões por aprovar', d.commissions.CALCULATED ?? 0)}
         {stat('Comissões por pagar', d.commissions.APPROVED ?? 0)}
-        {stat('A pagar a fornecedores', d.payablesOpen)}
-        {stat('Fornecedores em atraso', d.payablesOverdue, 'red')}
+        {stat('A pagar a fornecedores', d.suppliersOpen)}
+        {stat('Fornecedores em atraso', d.suppliersOverdue, 'red')}
+        {stat('A pagar a prestadores', d.providersOpen)}
+        {stat('Prestadores em atraso', d.providersOverdue, 'red')}
         {d.yearTarget > 0 && stat(`Meta de receitas ${new Date().getFullYear()}`, d.yearTarget)}
         {d.yearTarget > 0 && (
           <Card className="p-4">
@@ -223,21 +227,24 @@ function NewReceivable({ onClose, onSaved }: { onClose: () => void; onSaved: () 
 
 // ─── Fornecedores e prestadores de serviço ───
 
-type Supplier = { id: string; name: string; nif: string | null; phone: string | null; email: string | null; address: string | null; notes: string | null; balance: number; overdue: number };
+type Kind = 'SUPPLIER' | 'PROVIDER';
+type Supplier = { id: string; name: string; nif: string | null; phone: string | null; email: string | null; address: string | null; notes: string | null; kind: keyof typeof SUPPLIER_KIND; balance: number; overdue: number };
+const WHO = { SUPPLIER: { one: 'fornecedor', many: 'Fornecedores', pick: 'Fornecedor…' }, PROVIDER: { one: 'prestador de serviço', many: 'Prestadores de serviço', pick: 'Prestador…' } } as const;
 type Payable = Omit<Rec, 'clientId' | 'clientName' | 'invoice'> & { date: string; reference: string | null; supplier: { id: string; name: string }; category: { name: string } };
 type PayableDetail = Payable & { payments: RecDetail['payments'] };
-const SupplierPick = (p: { value: Opt | null; onChange: (o: Opt | null) => void }) => (
-  <SearchSelect<Supplier> path="/finance/suppliers" map={(s) => ({ id: s.id, label: s.name, hint: s.nif })} placeholder="Fornecedor / prestador…" {...p} />
+const SupplierPick = ({ kind, ...p }: { kind: Kind; value: Opt | null; onChange: (o: Opt | null) => void }) => (
+  <SearchSelect<Supplier> key={kind} path={`/finance/suppliers?kind=${kind}`} map={(s) => ({ id: s.id, label: s.name, hint: s.nif })} placeholder={WHO[kind].pick} {...p} />
 );
 
-function Payables() {
+function Payables({ kind }: { kind: Kind }) {
+  const who = WHO[kind];
   const { can } = useAuth();
   const [view, setView] = useState<'debts' | 'suppliers'>('debts');
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState('OPEN_ALL');
   const [supplier, setSupplier] = useState<Opt | null>(null);
-  const list = useApi<Page<Payable> & { totals: { amount: number; paid: number } }>(view === 'debts' ? `/finance/payables${toQuery({ page, status, supplierId: supplier?.id })}` : null);
-  const sups = useApi<Page<Supplier>>(view === 'suppliers' ? `/finance/suppliers${toQuery({ page })}` : null);
+  const list = useApi<Page<Payable> & { totals: { amount: number; paid: number } }>(view === 'debts' ? `/finance/payables${toQuery({ page, status, kind, supplierId: supplier?.id })}` : null);
+  const sups = useApi<Page<Supplier>>(view === 'suppliers' ? `/finance/suppliers${toQuery({ page, kind })}` : null);
   const [open, setOpen] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
   const [editing, setEditing] = useState<Supplier | 'new' | null>(null);
@@ -245,27 +252,27 @@ function Payables() {
   return (
     <>
       <div className="mb-4 flex flex-wrap items-center gap-3">
-        <Select className="w-48" value={view} onChange={(e) => go(e.target.value as typeof view)}><option value="debts">Compras e dívidas</option><option value="suppliers">Fornecedores / prestadores</option></Select>
+        <Select className="w-48" value={view} onChange={(e) => go(e.target.value as typeof view)}><option value="debts">{kind === 'SUPPLIER' ? 'Compras e dívidas' : 'Serviços e dívidas'}</option><option value="suppliers">{who.many}</option></Select>
         {view === 'debts' && (
           <>
             <Select className="w-44" value={status} onChange={(e) => { setStatus(e.target.value); setPage(1); }}>
               <option value="OPEN_ALL">Por pagar</option><option value="OVERDUE">Em atraso</option><option value="PAID">Pagas</option><option value="">Todas</option>
             </Select>
-            <div className="w-64"><SupplierPick value={supplier} onChange={(o) => { setSupplier(o); setPage(1); }} /></div>
+            <div className="w-64"><SupplierPick kind={kind} value={supplier} onChange={(o) => { setSupplier(o); setPage(1); }} /></div>
             {list.data && <span className="text-sm text-slate-600">Total {formatKz(list.data.totals.amount)} · pago {formatKz(list.data.totals.paid)} · <b>em dívida {formatKz(list.data.totals.amount - list.data.totals.paid)}</b></span>}
           </>
         )}
         {can('finance.create') && (
           <div className="ml-auto flex gap-2">
-            <Button variant="secondary" onClick={() => setEditing('new')}>Novo fornecedor / prestador</Button>
-            <Button onClick={() => setCreating(true)}>Registar compra / dívida</Button>
+            <Button variant="secondary" onClick={() => setEditing('new')}>Novo {who.one}</Button>
+            <Button onClick={() => setCreating(true)}>{kind === 'SUPPLIER' ? 'Registar compra / dívida' : 'Registar serviço / dívida'}</Button>
           </div>
         )}
       </div>
       <Alert>{view === 'debts' ? list.error : sups.error}</Alert>
       {view === 'debts' ? (
         <Card>
-          <Table head={['Fornecedor / prestador', 'Descrição', 'Data', 'Vencimento', 'Valor', 'Pago', 'Saldo', 'Estado']} empty={list.data?.items.length === 0}>
+          <Table head={[kind === 'SUPPLIER' ? 'Fornecedor' : 'Prestador', 'Descrição', 'Data', 'Vencimento', 'Valor', 'Pago', 'Saldo', 'Estado']} empty={list.data?.items.length === 0}>
             {list.data?.items.map((p) => (
               <tr key={p.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setOpen(p.id)}>
                 <Td className="font-medium">{p.supplier.name}</Td>
@@ -280,11 +287,11 @@ function Payables() {
         </Card>
       ) : (
         <Card>
-          <Table head={['Nome', 'NIF', 'Contacto', 'Em dívida', 'Em atraso', '']} empty={sups.data?.items.length === 0}>
+          <Table head={['Nome', 'NIF', 'Contacto', 'Tipo', 'Em dívida', 'Em atraso', '']} empty={sups.data?.items.length === 0}>
             {sups.data?.items.map((s) => (
               <tr key={s.id}>
                 <Td><button className="cursor-pointer font-medium text-brand-600 hover:underline" onClick={() => { setSupplier({ id: s.id, label: s.name }); go('debts'); setStatus(''); }}>{s.name}</button></Td>
-                <Td>{s.nif ?? '-'}</Td><Td>{[s.phone, s.email].filter(Boolean).join(' · ') || '-'}</Td>
+                <Td>{s.nif ?? '-'}</Td><Td>{[s.phone, s.email].filter(Boolean).join(' · ') || '-'}</Td><Td className="text-xs text-slate-600">{SUPPLIER_KIND[s.kind]}</Td>
                 <Td className="text-right font-medium">{formatKz(s.balance)}</Td><Td className={`text-right ${s.overdue ? 'text-red-700' : ''}`}>{formatKz(s.overdue)}</Td>
                 <Td>{can('finance.edit') && <button className="cursor-pointer text-sm text-brand-600 hover:underline" onClick={() => setEditing(s)}>Editar</button>}</Td>
               </tr>
@@ -294,14 +301,14 @@ function Payables() {
         </Card>
       )}
       {open && <PayableModal id={open} onClose={() => setOpen(null)} onChanged={list.reload} />}
-      {creating && <NewPayable initial={supplier} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); list.reload(); }} />}
-      {editing && <SupplierForm s={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); sups.reload(); }} />}
+      {creating && <NewPayable kind={kind} initial={supplier} onClose={() => setCreating(false)} onSaved={() => { setCreating(false); list.reload(); }} />}
+      {editing && <SupplierForm kind={kind} s={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); sups.reload(); }} />}
     </>
   );
 }
 
-function SupplierForm({ s, onClose, onSaved }: { s: Supplier | null; onClose: () => void; onSaved: () => void }) {
-  const [f, setF] = useState({ name: s?.name ?? '', nif: s?.nif ?? '', phone: s?.phone ?? '', email: s?.email ?? '', address: s?.address ?? '', notes: s?.notes ?? '' });
+function SupplierForm({ kind, s, onClose, onSaved }: { kind: Kind; s: Supplier | null; onClose: () => void; onSaved: () => void }) {
+  const [f, setF] = useState({ kind: s?.kind ?? kind, name: s?.name ?? '', nif: s?.nif ?? '', phone: s?.phone ?? '', email: s?.email ?? '', address: s?.address ?? '', notes: s?.notes ?? '' });
   const [error, setError] = useState('');
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async (e: FormEvent) => {
@@ -314,10 +321,14 @@ function SupplierForm({ s, onClose, onSaved }: { s: Supplier | null; onClose: ()
     }
   };
   return (
-    <Modal open title={s ? `Editar ${s.name}` : 'Novo fornecedor / prestador de serviço'} onClose={onClose}>
+    <Modal open title={s ? `Editar ${s.name}` : `Novo ${WHO[kind].one}`} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <Alert>{error}</Alert>
-        <Field label="Nome"><Input required value={f.name} onChange={set('name')} /></Field>
+        <div className="grid gap-4 sm:grid-cols-[1fr_200px]">
+          <Field label="Nome"><Input required value={f.name} onChange={set('name')} /></Field>
+          <Field label="Tipo"><Select value={f.kind} onChange={set('kind')}>{Object.entries(SUPPLIER_KIND).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
+        </div>
+        {s && f.kind !== s.kind && f.kind !== 'BOTH' && <p className="text-xs text-slate-500">As dívidas desta entidade passam para o separador {f.kind === 'SUPPLIER' ? 'Fornecedores' : 'Prestadores de serviço (excepto as de compras de stock)'}.</p>}
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="NIF"><Input value={f.nif} onChange={set('nif')} /></Field>
           <Field label="Telefone"><Input value={f.phone} onChange={set('phone')} /></Field>
@@ -331,7 +342,7 @@ function SupplierForm({ s, onClose, onSaved }: { s: Supplier | null; onClose: ()
   );
 }
 
-function NewPayable({ initial, onClose, onSaved }: { initial: Opt | null; onClose: () => void; onSaved: () => void }) {
+function NewPayable({ kind, initial, onClose, onSaved }: { kind: Kind; initial: Opt | null; onClose: () => void; onSaved: () => void }) {
   const lines = useBusinessLines();
   const cats = useApi<{ id: string; name: string; type: string; active: boolean }[]>('/finance/categories');
   const [supplier, setSupplier] = useState<Opt | null>(initial);
@@ -341,19 +352,19 @@ function NewPayable({ initial, onClose, onSaved }: { initial: Opt | null; onClos
   const set = (k: keyof typeof f) => (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value });
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!supplier) return setError('Seleccione o fornecedor / prestador');
+    if (!supplier) return setError(`Seleccione o ${WHO[kind].one}`);
     try {
-      await api('/finance/payables', { method: 'POST', body: { ...f, supplierId: supplier.id, dueDate: paidNow ? null : f.dueDate || null, paidNow } });
+      await api('/finance/payables', { method: 'POST', body: { ...f, kind, supplierId: supplier.id, dueDate: paidNow ? null : f.dueDate || null, paidNow } });
       onSaved();
     } catch (err) {
       setError(errMsg(err));
     }
   };
   return (
-    <Modal open title="Compra / dívida a fornecedor ou prestador" onClose={onClose}>
+    <Modal open title={kind === 'SUPPLIER' ? 'Compra / dívida a fornecedor' : 'Serviço / dívida a prestador'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-4">
         <Alert>{error}</Alert>
-        <Field label="Fornecedor / prestador"><SupplierPick value={supplier} onChange={setSupplier} /></Field>
+        <Field label={kind === 'SUPPLIER' ? 'Fornecedor' : 'Prestador de serviço'}><SupplierPick kind={kind} value={supplier} onChange={setSupplier} /></Field>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Descrição"><Input required value={f.description} onChange={set('description')} placeholder="ex.: Serviço de vigilância - Novembro" /></Field>
           <Field label="N.º da factura do fornecedor"><Input value={f.reference} onChange={set('reference')} /></Field>

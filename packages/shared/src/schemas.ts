@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { AUTOMATION_RECIPIENT, AUTOMATION_TRIGGERS, CHANNELS, CONVERSATION_STATUS } from './communication';
-import { COMMISSION_BASE, COMMISSION_TYPE, EXPENSE_NATURE, INVESTMENT_KIND, PAYMENT_METHODS, RECURRENCE } from './finance';
+import { COMMISSION_BASE, COMMISSION_TYPE, EXPENSE_NATURE, INVESTMENT_KIND, PAYABLE_KIND, PAYMENT_METHODS, RECURRENCE, SUPPLIER_KIND } from './finance';
 import { CONTRACT_STATUS, INTERACTION_TYPES, LEAD_SOURCES, ORDER_STATUS, PERIODICITY, PRIORITY } from './commercial';
 import { ALL_PERMISSIONS } from './permissions';
 import { ATTENDANCE_STATUS, CONTRACT_TYPES, EMPLOYEE_STATUS, LEAVE_TYPES } from './hr';
@@ -236,6 +236,7 @@ export const supplierSchema = z.object({
   email: z.string().trim().toLowerCase().email('Email inválido').optional().nullable().or(z.literal('').transform(() => null)),
   address: optText,
   notes: optText,
+  kind: z.enum(keys(SUPPLIER_KIND)).optional(), // sem default: o PATCH parcial não pode repor o tipo
 });
 export const purchaseSchema = z.object({
   supplierId: z.string().min(1, 'Fornecedor obrigatório'),
@@ -455,6 +456,7 @@ export const payableSchema = z.object({
   date: z.coerce.date(),
   dueDate: optDate,
   businessLineId: z.string().optional().nullable().transform((v) => v || null),
+  kind: z.enum(keys(PAYABLE_KIND)).optional(), // sem ele, segue o tipo do fornecedor/prestador
   entity: z.enum(['Order', 'Project', 'Borehole', 'Contract']).optional().nullable(),
   entityId: z.string().optional().nullable(),
   // Compra paga no acto: regista logo o pagamento (e a despesa).

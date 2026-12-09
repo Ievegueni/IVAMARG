@@ -199,12 +199,24 @@ async function financeReport(f: Filters): Promise<ReportData> {
   const income = sumBy(entries.filter((e) => e.type === 'INCOME'), (e) => e.amount);
   const expense = sumBy(entries.filter((e) => e.type === 'EXPENSE'), (e) => e.amount);
   const rec = (await prisma.receivable.findMany({ where: { deletedAt: null } })).filter((r) => r.paid < r.amount);
+  // Pagamentos a fornecedores/prestadores (despesas automáticas dos pagamentos de dívidas), pelo separador da dívida.
+  const spIds = entries.filter((e) => e.type === 'EXPENSE' && e.supplierPaymentId).map((e) => e.supplierPaymentId!);
+  const spKind = new Map((await prisma.supplierPayment.findMany({ where: { id: { in: spIds } }, select: { id: true, payable: { select: { kind: true } } } })).map((s) => [s.id, s.payable.kind]));
+  const paidTo = (kind: string) => sumBy(entries.filter((e) => e.supplierPaymentId && spKind.get(e.supplierPaymentId) === kind), (e) => e.amount);
+  const openPay = (await prisma.payable.findMany({ where: { deletedAt: null, ...(f.businessLineId && { businessLineId: f.businessLineId }) }, select: { amount: true, paid: true, kind: true } })).filter((p) => p.paid < p.amount);
+  const owed = (kind: string) => sumBy(openPay.filter((p) => p.kind === kind), (p) => p.amount - p.paid);
   return {
     title: 'Relatório financeiro',
     subtitle: sub(f),
     sections: [
       { title: 'Resumo', columns: [{ key: 'name', label: '', type: 'text' }, { key: 'value', label: 'Valor', type: 'kz' }], rows: [{ name: 'Receitas', value: income }, { name: 'Despesas', value: expense }, { name: 'Resultado', value: income - expense }, { name: 'Contas a receber em aberto', value: sumBy(rec, (r) => r.amount - r.paid) }] },
       { title: 'Por categoria', columns: [{ key: 'type', label: 'Tipo', type: 'text' }, { key: 'name', label: 'Categoria', type: 'text' }, { key: 'total', label: 'Total', type: 'kz' }], rows: [...by.values()].sort((a, b) => a.type.localeCompare(b.type) || b.total - a.total) },
+      {
+        title: 'Fornecedores e prestadores de serviço',
+        columns: [{ key: 'name', label: '', type: 'text' }, { key: 'paid', label: 'Pago no período', type: 'kz' }, { key: 'owed', label: 'Em dívida (hoje)', type: 'kz' }],
+        rows: [{ name: 'Fornecedores', paid: paidTo('SUPPLIER'), owed: owed('SUPPLIER') }, { name: 'Prestadores de serviço', paid: paidTo('PROVIDER'), owed: owed('PROVIDER') }],
+        totals: { paid: paidTo('SUPPLIER') + paidTo('PROVIDER'), owed: owed('SUPPLIER') + owed('PROVIDER') },
+      },
     ],
   };
 }

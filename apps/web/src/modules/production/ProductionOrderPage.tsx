@@ -299,7 +299,7 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
               </Field>
               <Field label={`Quantidade (máx. ${avail})`}><Input type="number" min={1} max={avail} placeholder={String(avail)} value={start.quantity} onChange={(e) => setStart({ ...start, quantity: e.target.value })} /></Field>
               {stage?.type === 'EXTERNAL' ? (
-                <Field label="Fornecedor (subcontratado)"><SupplierSelect value={supplier} onChange={setSupplier} /></Field>
+                <Field label="Fornecedor (subcontratado)"><SupplierSelect all value={supplier} onChange={setSupplier} /></Field>
               ) : (
                 <Field label={stage?.type === 'QUALITY' ? 'Inspector (opcional)' : 'Operador'}>
                   <Select required={stage?.type === 'INTERNAL'} value={start.operatorId} onChange={(e) => setStart({ ...start, operatorId: e.target.value })}>

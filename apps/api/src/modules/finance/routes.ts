@@ -34,7 +34,7 @@ export async function financeRoutes(app: FastifyInstance) {
   app.post<Id>('/payments/:id/cancel', { preHandler: app.guard('finance.delete') }, (req) => fin.cancelPayment(ctxOf(req), req.params.id));
 
   // ── Fornecedores / prestadores de serviço: compras e dívidas ──
-  app.get('/suppliers', all, (req) => fin.listSuppliers(listQuerySchema.parse(req.query)));
+  app.get('/suppliers', all, (req) => fin.listSuppliers(listQuerySchema.extend({ kind: z.string().optional() }).parse(req.query)));
   app.post('/suppliers', create, async (req) => {
     const s = await prisma.supplier.create({ data: { ...supplierSchema.parse(req.body), createdById: req.currentUser!.id } });
     await audit(ctxOf(req), { entity: 'Supplier', entityId: s.id, action: 'create', after: s });
@@ -44,10 +44,11 @@ export async function financeRoutes(app: FastifyInstance) {
     const before = await prisma.supplier.findFirst({ where: { id: req.params.id, deletedAt: null } });
     if (!before) throw notFound('Fornecedor');
     const after = await prisma.supplier.update({ where: { id: before.id }, data: supplierSchema.partial().parse(req.body) });
+    if (after.kind !== before.kind) await fin.syncPayableKinds(after.id, after.kind);
     await audit(ctxOf(req), { entity: 'Supplier', entityId: before.id, action: 'update', before, after });
     return after;
   });
-  app.get('/payables', all, (req) => fin.listPayables(listQuerySchema.extend({ supplierId: z.string().optional(), status: z.string().optional() }).parse(req.query)));
+  app.get('/payables', all, (req) => fin.listPayables(listQuerySchema.extend({ supplierId: z.string().optional(), status: z.string().optional(), kind: z.string().optional() }).parse(req.query)));
   app.get<Id>('/payables/:id', all, (req) => fin.getPayable(req.params.id));
   app.post('/payables', create, (req) => fin.createPayable(ctxOf(req), payableSchema.parse(req.body)));
   app.delete<Id>('/payables/:id', { preHandler: app.guard('finance.delete') }, async (req) => {
@@ -196,7 +197,8 @@ export async function financeRoutes(app: FastifyInstance) {
     }
     const monthStart = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1));
     const month = await prisma.financialEntry.groupBy({ by: ['type'], where: { deletedAt: null, status: 'APPROVED', date: { gte: monthStart } }, _sum: { amount: true } });
-    const payables = await prisma.payable.findMany({ where: { deletedAt: null, paid: { lt: prisma.payable.fields.amount } }, select: { amount: true, paid: true, dueDate: true } });
+    const payables = await prisma.payable.findMany({ where: { deletedAt: null, paid: { lt: prisma.payable.fields.amount } }, select: { amount: true, paid: true, dueDate: true, kind: true } });
+    const owed = (kind: string, overdue: boolean) => payables.filter((p) => p.kind === kind && (!overdue || (p.dueDate && p.dueDate < today))).reduce((s, p) => s + p.amount - p.paid, 0);
     const today = new Date(now.toISOString().slice(0, 10));
     const commissions = await prisma.commission.groupBy({ by: ['status'], _sum: { amount: true } });
     // Meta de receitas do ano (previsão por linha de negócio) vs receitas aprovadas do ano.
@@ -220,6 +222,10 @@ export async function financeRoutes(app: FastifyInstance) {
       yearIncome: yearIncome._sum.amount ?? 0,
       payablesOpen: payables.reduce((s, p) => s + p.amount - p.paid, 0),
       payablesOverdue: payables.filter((p) => p.dueDate && p.dueDate < today).reduce((s, p) => s + p.amount - p.paid, 0),
+      suppliersOpen: owed('SUPPLIER', false),
+      suppliersOverdue: owed('SUPPLIER', true),
+      providersOpen: owed('PROVIDER', false),
+      providersOverdue: owed('PROVIDER', true),
       topDebtors: top.map(([id, amount]) => ({ id, name: names.get(id) ?? '-', amount })),
     };
   });
