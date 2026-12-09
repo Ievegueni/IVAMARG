@@ -95,11 +95,11 @@ for (const f of flags) await prisma.featureFlag.upsert({ where: { key: f.key }, 
 
 if (!(await prisma.businessLine.count())) {
   const lines: { name: string; kind: BusinessLineKind }[] = [
-    { name: 'Construção civil e obras públicas', kind: 'CONSTRUCTION' },
     { name: 'Fábrica de uniformes', kind: 'UNIFORMS' },
-    { name: 'Limpeza', kind: 'CLEANING' },
     { name: 'Jardinagem', kind: 'GARDENING' },
+    { name: 'Limpeza', kind: 'CLEANING' },
     { name: 'Furos de água', kind: 'BOREHOLE' },
+    { name: 'Construção civil e obras públicas', kind: 'CONSTRUCTION' },
   ];
   for (const [i, l] of lines.entries()) {
     await prisma.businessLine.create({
