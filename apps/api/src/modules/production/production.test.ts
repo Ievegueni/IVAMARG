@@ -206,7 +206,8 @@ describe('produção ponta a ponta', () => {
     expect((await floor('POST', '/start', { lotId: lot.id, stageId: st('Costura').id, quantity: 1 })).body.error.code).toBe('NOT_AVAILABLE');
     // Corte (operador fixo, pelo escritório): 3 de 4 concluídas
     const cut = await office('/production/logs', { lotId: lot.id, stageId: st('Corte').id, quantity: 4, operatorId: opFixed });
-    expect((await finish(cut.body.id, { qtyDone: 3, qtyRejected: 0 })).body.error.code).toBe('QTY_MISMATCH');
+    expect((await finish(cut.body.id, { qtyDone: 3, qtyRejected: 0 })).body.error.code).toBe('PENDING_REASON');
+    expect((await finish(cut.body.id, { qtyDone: 5, qtyRejected: 0 })).body.error.code).toBe('QTY_MISMATCH');
     expect((await finish(cut.body.id, { qtyDone: 3, qtyRejected: 1 })).status).toBe(200);
     // Fluxo parcial: costura só pode iniciar 3
     expect((await floor('POST', '/start', { lotId: lot.id, stageId: st('Costura').id, quantity: 4 })).body.error.code).toBe('NOT_AVAILABLE');
@@ -269,6 +270,36 @@ describe('produção ponta a ponta', () => {
     expect(m.sale).toBe(19 * 6000);
     expect(m.cost).toBe(20_000 + 1200 + 450 + 1500);
     expect(m.value).toBe(m.sale - m.cost);
+  });
+
+  it('percurso por linha (peça comprada só bordada), registo rápido e conclusão parcial pendente', async () => {
+    const st = (n: string) => stages.find((s) => s.name === n)!;
+    const route = [st('Bordado/Estampagem').id, st('Controlo de qualidade').id, st('Embalagem').id];
+    const m = (await prod.call('POST', '/catalog', { reference: code('CALCA'), name: 'Calça comprada', stageIds: route })).body;
+    expect(m.stageIds).toEqual(route);
+    const client = (await admin.call('POST', '/clients', { name: `Empresa ${run}` })).body;
+    const order = (await admin.call('POST', '/orders', { clientId: client.id, lines: [{ description: 'Calça', productModelId: m.id, quantity: 2, unitPrice: 9000, stageIds: route }] })).body;
+    const id = (await prod.call('POST', '/production/orders', { orderId: order.id })).body[0].id;
+    const po = (await prod.call('POST', `/production/orders/${id}/release`, {})).body;
+    const lot = po.lots[0];
+    expect(lot.flow.map((f: { stageId: string }) => f.stageId)).toEqual(route);
+    expect(lot.flow[0].available).toBe(2); // entra directo no bordado
+
+    expect((await prod.call('POST', '/production/logs', { lotId: lot.id, stageId: st('Corte').id, quantity: 2, operatorId: opPiece })).body.error.code).toBe('INVALID_STAGE');
+    // Registo rápido: bordado + qualidade de uma vez
+    const q = await prod.call('POST', `/production/lots/${lot.id}/quick`, { quantity: 2, steps: [{ stageId: route[1] }, { stageId: route[0], operatorId: opPiece }] });
+    expect(q.status).toBe(200);
+    // Embalagem: 1 pronta, 1 à espera de fecho e botão
+    const pack = (await prod.call('POST', '/production/logs', { lotId: lot.id, stageId: route[2], quantity: 2, operatorId: opPiece })).body;
+    const part = await prod.call('POST', `/production/logs/${pack.id}/finish`, { qtyDone: 1, pendingReason: 'falta fecho e botão' });
+    expect(part.body.lotComplete).toBe(false);
+    const after = (await prod.call('GET', `/production/orders/${id}`)).body.lots[0];
+    expect(after.finished).toBe(1);
+    expect(after.scrapped).toBe(0);
+    const rest = after.logs.find((l: { finishedAt: string | null }) => !l.finishedAt);
+    expect(rest).toMatchObject({ qtyIn: 1, notes: 'Pendente: falta fecho e botão' });
+    expect(await prisma.notification.count({ where: { title: { contains: `Lote ${lot.number}: 1 peça(s) pendentes` } } })).toBeGreaterThan(0);
+    expect((await prod.call('POST', `/production/logs/${rest.id}/finish`, { qtyDone: 1 })).body.lotComplete).toBe(true);
   });
 
   it('etiquetas PDF com QR', async () => {

@@ -122,6 +122,11 @@ if (!(await prisma.productionStage.count({ where: { type: 'QUALITY' } }))) {
   await prisma.productionStage.create({ data: { name: 'Controlo de qualidade', order, type: 'QUALITY' } });
 }
 
+// Peças compradas prontas (ex.: Crocs): etapa externa fora do percurso padrão, escolhida na linha da encomenda.
+if (!(await prisma.productionStage.count({ where: { name: 'Compra ao fornecedor' } }))) {
+  await prisma.productionStage.create({ data: { name: 'Compra ao fornecedor', order: 0, type: 'EXTERNAL', isDefault: false } });
+}
+
 if (!(await prisma.warehouse.count())) {
   await prisma.warehouse.create({ data: { code: 'PRINCIPAL', name: 'Armazém principal' } });
 }

@@ -3,7 +3,7 @@ import { todayLuanda } from '../../jobs/alerts';
 import { prisma } from '../../lib/prisma';
 import { getSetting } from '../../lib/settings';
 import { D } from '../stock/core';
-import { lotFlow } from '../production/calc';
+import { lotFlow, routeOf } from '../production/calc';
 import { orderMargin } from '../production/service';
 
 const DAY = 86400000;
@@ -14,8 +14,9 @@ async function lotsByStage() {
   const lots = await prisma.lot.findMany({ where: { status: 'OPEN', productionOrder: { status: 'RELEASED' } }, include: { logs: true } });
   const acc = new Map(stages.map((s) => [s.id, { stageId: s.id, name: s.name, waiting: 0, inProgress: 0, lots: 0 }]));
   for (const l of lots) {
-    const f = lotFlow(l.quantity, stages, l.logs);
-    for (const s of stages) {
+    const route = routeOf(stages, l.stageIds);
+    const f = lotFlow(l.quantity, route, l.logs);
+    for (const s of route) {
       const x = f.flow.get(s.id)!;
       const a = acc.get(s.id)!;
       a.waiting += x.available;
@@ -25,20 +26,22 @@ async function lotsByStage() {
   }
   const rows = [...acc.values()];
   const bottleneck = rows.reduce((m, r) => (r.waiting + r.inProgress > (m?.waiting ?? 0) + (m?.inProgress ?? 0) ? r : m), null as (typeof rows)[number] | null);
-  return { rows, bottleneck: bottleneck && bottleneck.waiting + bottleneck.inProgress > 0 ? bottleneck.name : null, openLots: lots.length, lastStageId: stages.at(-1)?.id };
+  return { rows, bottleneck: bottleneck && bottleneck.waiting + bottleneck.inProgress > 0 ? bottleneck.name : null, openLots: lots.length, all: stages };
 }
 
 async function production(now: Date) {
   const today = todayLuanda(now);
   const startOfDay = new Date(today.getTime() - 3600_000); // 00:00 Luanda = 23:00 UTC do dia anterior
   const stages = await lotsByStage();
+  // Peça pronta = concluída na última etapa do percurso do seu lote.
+  const isLast = (l: { stageId: string; lot: { stageIds: string[] } }) => routeOf(stages.all, l.lot.stageIds).at(-1)?.id === l.stageId;
   const [released, finishedToday, late] = await Promise.all([
     prisma.productionOrder.findMany({
       where: { status: 'RELEASED' },
-      include: { order: { select: { number: true, deadline: true, client: { select: { name: true } } } }, items: { select: { quantity: true } }, lots: { include: { logs: { where: { stageId: stages.lastStageId } } } } },
+      include: { order: { select: { number: true, deadline: true, client: { select: { name: true } } } }, items: { select: { quantity: true } }, lots: { select: { stageIds: true, logs: { where: { finishedAt: { not: null } }, select: { stageId: true, qtyDone: true } } } } },
       orderBy: { order: { deadline: 'asc' } },
     }),
-    stages.lastStageId ? prisma.stageLog.aggregate({ where: { stageId: stages.lastStageId, finishedAt: { gte: startOfDay } }, _sum: { qtyDone: true } }) : null,
+    prisma.stageLog.findMany({ where: { finishedAt: { gte: startOfDay } }, select: { stageId: true, qtyDone: true, lot: { select: { stageIds: true } } } }),
     prisma.order.findMany({
       where: { deletedAt: null, deadline: { lt: today }, status: { notIn: ['DELIVERED', 'CANCELLED'] } },
       select: { id: true, number: true, deadline: true, status: true, client: { select: { name: true } } },
@@ -48,10 +51,10 @@ async function production(now: Date) {
   ]);
   const ops = released.map((p) => {
     const qty = p.items.reduce((s, i) => s + i.quantity, 0);
-    const done = p.lots.flatMap((l) => l.logs).reduce((s, l) => s + l.qtyDone, 0);
+    const done = p.lots.flatMap((l) => l.logs.filter((g) => isLast({ ...g, lot: l }))).reduce((s, l) => s + l.qtyDone, 0);
     return { id: p.id, number: p.number, client: p.order.client.name, orderNumber: p.order.number, deadline: p.order.deadline, quantity: qty, done, progress: qty ? Math.round((done / qty) * 100) : 0 };
   });
-  return { stages: stages.rows, bottleneck: stages.bottleneck, openLots: stages.openLots, ops, piecesToday: finishedToday?._sum.qtyDone ?? 0, lateOrders: late };
+  return { stages: stages.rows, bottleneck: stages.bottleneck, openLots: stages.openLots, ops, piecesToday: finishedToday.filter(isLast).reduce((s, l) => s + l.qtyDone, 0), lateOrders: late };
 }
 
 /** Chão de fábrica (gestor): produção do dia, etapas, OPs em curso e quem está a trabalhar em quê. */

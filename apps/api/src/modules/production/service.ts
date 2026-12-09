@@ -13,7 +13,7 @@ import { getSetting } from '../../lib/settings';
 import { addTimeline } from '../../lib/timeline';
 import { emitAutomation } from '../communication/automations';
 import { D, release, reserve, stockOut } from '../stock/core';
-import { computeRequirements, costSummary, deviationPct, labourCost, lotFlow, margin, pieceRate, splitLots } from './calc';
+import { computeRequirements, costSummary, deviationPct, labourCost, lotFlow, margin, pieceRate, routeOf, splitLots } from './calc';
 
 type Tx = Prisma.TransactionClient;
 const NO_SIZE = 'ÚNICO';
@@ -21,7 +21,9 @@ const gridOf = (l: { sizeGrid: unknown; quantity: number }) => {
   const g = Object.fromEntries(Object.entries((l.sizeGrid ?? {}) as Record<string, number>).filter(([, n]) => n > 0));
   return Object.keys(g).length ? g : l.quantity > 0 ? { [NO_SIZE]: l.quantity } : {};
 };
-const activeStages = () => prisma.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } });
+const activeStages = (tx: Tx = prisma) => tx.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } });
+/** Transacção própria, ou a de quem chama (registo rápido de várias etapas). */
+const inTx = <T>(tx: Tx | undefined, fn: (tx: Tx) => Promise<T>) => (tx ? fn(tx) : prisma.$transaction(fn));
 
 // ─── Criação a partir da encomenda ───
 
@@ -119,8 +121,9 @@ export async function getPO(id: string) {
   if (!po) throw notFound('Ordem de produção');
   const stages = await activeStages();
   const lots = po.lots.map((l) => {
-    const f = lotFlow(l.quantity, stages, l.logs);
-    return { ...l, finished: f.finished, scrapped: f.scrapped, complete: f.complete, flow: stages.map((s) => ({ stageId: s.id, ...f.flow.get(s.id)! })) };
+    const route = routeOf(stages, l.stageIds);
+    const f = lotFlow(l.quantity, route, l.logs);
+    return { ...l, finished: f.finished, scrapped: f.scrapped, complete: f.complete, flow: route.map((s) => ({ stageId: s.id, ...f.flow.get(s.id)! })) };
   });
   const material = po.requirements.reduce((s, r) => s + r.issuedCost, 0);
   const allLogs = po.lots.flatMap((l) => l.logs);
@@ -141,7 +144,7 @@ export async function getPO(id: string) {
   }));
   return {
     ...po,
-    stages: stages.map((s) => ({ id: s.id, name: s.name, type: s.type, order: s.order })),
+    stages: stages.map((s) => ({ id: s.id, name: s.name, type: s.type, order: s.order, isDefault: s.isDefault })),
     lots,
     costs,
     consumption,
@@ -153,7 +156,7 @@ export async function getPO(id: string) {
 // ─── Libertação: reserva de material e lotes ───
 
 export async function releasePO(ctx: Ctx, id: string, force: boolean) {
-  const po = await prisma.productionOrder.findUnique({ where: { id }, include: { items: true, order: { select: { number: true, clientId: true, status: true } } } });
+  const po = await prisma.productionOrder.findUnique({ where: { id }, include: { items: { include: { orderLine: { select: { stageIds: true } } } }, order: { select: { number: true, clientId: true, status: true } } } });
   if (!po) throw notFound('Ordem de produção');
   if (po.status !== 'DRAFT') throw new AppError(409, 'INVALID_STATUS', 'Só OPs em rascunho podem ser libertadas');
   const reqs = await needs(po);
@@ -167,6 +170,7 @@ export async function releasePO(ctx: Ctx, id: string, force: boolean) {
     if (!force) throw new AppError(409, 'SHORTAGE', 'Material insuficiente. Pode libertar na mesma (reserva o disponível) ou aguardar compra.', short);
   }
   const lotSize = await getSetting('production.lotSize', 50);
+  const stages = await activeStages();
   await prisma.$transaction(async (tx) => {
     for (const r of reqs) {
       const toReserve = Math.min(r.required, Math.max(0, r.available));
@@ -175,6 +179,9 @@ export async function releasePO(ctx: Ctx, id: string, force: boolean) {
     }
     let n = 0;
     for (const item of po.items) {
+      // Percurso gravado no lote: o da linha da encomenda, senão o padrão.
+      const stageIds = routeOf(stages, item.orderLine.stageIds).map((s) => s.id);
+      if (!stageIds.length) throw new AppError(400, 'EMPTY_ROUTE', 'Linha sem etapas de produção activas');
       for (const lot of splitLots(item.sizeGrid as Record<string, number>, lotSize)) {
         n++;
         await tx.lot.create({
@@ -183,6 +190,7 @@ export async function releasePO(ctx: Ctx, id: string, force: boolean) {
             productModelId: item.productModelId,
             size: lot.size === NO_SIZE ? null : lot.size,
             quantity: lot.quantity,
+            stageIds,
             number: `${po.number}-L${String(n).padStart(2, '0')}`,
             qrToken: randomBytes(9).toString('base64url'),
           },
@@ -270,14 +278,14 @@ async function lockLot(tx: Tx, lotId: string) {
   return tx.lot.findUniqueOrThrow({ where: { id: lotId }, include: { logs: true, productionOrder: { select: { status: true } } } });
 }
 
-export async function startStage(actor: Actor, d: { lotId: string; stageId: string; quantity: number; operatorId?: string | null; supplierId?: string | null; notes?: string | null }) {
+export async function startStage(actor: Actor, d: { lotId: string; stageId: string; quantity: number; operatorId?: string | null; supplierId?: string | null; notes?: string | null }, tx0?: Tx) {
   const operatorId = actor.operatorId ?? d.operatorId ?? null;
-  return prisma.$transaction(async (tx) => {
+  return inTx(tx0, async (tx) => {
     const lot = await lockLot(tx, d.lotId);
     if (lot.status !== 'OPEN' || lot.productionOrder.status !== 'RELEASED') throw new AppError(409, 'LOT_CLOSED', 'Lote fechado ou OP não libertada');
-    const stages = await tx.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } });
+    const stages = routeOf(await activeStages(tx), lot.stageIds);
     const stage = stages.find((s) => s.id === d.stageId);
-    if (!stage) throw new AppError(400, 'INVALID_STAGE', 'Etapa inválida');
+    if (!stage) throw new AppError(400, 'INVALID_STAGE', 'Esta etapa não faz parte do percurso do lote');
     if (stage.type === 'EXTERNAL' && !d.supplierId) throw new AppError(400, 'SUPPLIER_REQUIRED', 'Etapa externa: indique o fornecedor');
     if (stage.type === 'INTERNAL' && !operatorId) throw new AppError(400, 'OPERATOR_REQUIRED', 'Indique o operador');
     const available = lotFlow(lot.quantity, stages, lot.logs).flow.get(stage.id)!.available;
@@ -295,9 +303,10 @@ export async function startStage(actor: Actor, d: { lotId: string; stageId: stri
 export async function finishStage(
   actor: Actor,
   logId: string,
-  d: { qtyDone: number; qtyRejected: number; qtyRework: number; reworkStageId?: string | null; cost: number; defects: { defectTypeId: string; quantity: number }[]; notes?: string | null },
+  d: { qtyDone: number; qtyRejected: number; qtyRework: number; reworkStageId?: string | null; cost: number; defects: { defectTypeId: string; quantity: number }[]; notes?: string | null; pendingReason?: string | null },
+  tx0?: Tx,
 ) {
-  return prisma.$transaction(async (tx) => {
+  const res = await inTx(tx0, async (tx) => {
     const log0 = await tx.stageLog.findUnique({ where: { id: logId } });
     if (!log0) throw notFound('Registo');
     const lot = await lockLot(tx, log0.lotId);
@@ -307,12 +316,16 @@ export async function finishStage(
     const stage = await tx.productionStage.findUniqueOrThrow({ where: { id: log.stageId } });
     const isQ = stage.type === 'QUALITY';
     const rework = isQ ? d.qtyRework : 0;
-    if (d.qtyDone + d.qtyRejected + rework !== log.qtyIn) {
-      throw new AppError(400, 'QTY_MISMATCH', `As quantidades têm de somar ${log.qtyIn} (${isQ ? 'aprovadas + refugo + retrabalho' : 'concluídas + rejeitadas'})`);
-    }
+    // Conclusão parcial: o que falta fica num novo registo em curso (ex.: à espera de fecho/botão).
+    const closed = d.qtyDone + d.qtyRejected + rework;
+    const pending = log.qtyIn - closed;
+    if (pending < 0) throw new AppError(400, 'QTY_MISMATCH', `As quantidades não podem passar de ${log.qtyIn} (${isQ ? 'aprovadas + refugo + retrabalho' : 'concluídas + rejeitadas'})`);
+    if (!closed) throw new AppError(400, 'QTY_MISMATCH', 'Indique pelo menos uma peça');
+    if (pending && !d.pendingReason) throw new AppError(400, 'PENDING_REASON', `Faltam ${pending} peça(s): indique porque ficam pendentes`);
+    const stages = routeOf(await activeStages(tx), lot.stageIds);
     if (rework) {
-      const target = d.reworkStageId ? await tx.productionStage.findUnique({ where: { id: d.reworkStageId } }) : null;
-      if (!target || !target.active || target.order >= stage.order) throw new AppError(400, 'INVALID_REWORK_STAGE', 'Escolha uma etapa anterior para o retrabalho');
+      const target = stages.find((s) => s.id === d.reworkStageId);
+      if (!target || target.order >= stage.order) throw new AppError(400, 'INVALID_REWORK_STAGE', 'Escolha uma etapa anterior para o retrabalho');
     }
     const defectTotal = d.defects.reduce((s, x) => s + x.quantity, 0);
     if (defectTotal > d.qtyRejected + rework) throw new AppError(400, 'DEFECTS_EXCEED', 'Defeitos registados excedem as peças rejeitadas/retrabalho');
@@ -322,6 +335,7 @@ export async function finishStage(
     const after = await tx.stageLog.update({
       where: { id: logId },
       data: {
+        qtyIn: closed,
         qtyDone: d.qtyDone,
         qtyRejected: d.qtyRejected,
         qtyRework: rework,
@@ -333,11 +347,34 @@ export async function finishStage(
         defects: { create: d.defects },
       },
     });
-    const stages = await tx.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } });
-    const flow = lotFlow(lot.quantity, stages, lot.logs.map((l) => (l.id === logId ? after : l)));
+    const rest = pending
+      ? await tx.stageLog.create({
+          data: { lotId: lot.id, stageId: stage.id, qtyIn: pending, operatorId: log.operatorId, supplierId: log.supplierId, startedAt: log.startedAt, notes: `Pendente: ${d.pendingReason}`, userId: actor.userId ?? log.userId },
+        })
+      : null;
+    const flow = lotFlow(lot.quantity, stages, [...lot.logs.map((l) => (l.id === logId ? after : l)), ...(rest ? [rest] : [])]);
     if (flow.complete) await tx.lot.update({ where: { id: lot.id }, data: { status: 'COMPLETED' } });
-    await audit(actor, { entity: 'StageLog', entityId: logId, action: 'finish', before: log, after }, tx);
-    return { log: after, lotComplete: flow.complete };
+    await audit(actor, { entity: 'StageLog', entityId: logId, action: pending ? 'finish_partial' : 'finish', before: log, after: { ...after, pending, pendingReason: d.pendingReason } }, tx);
+    return { log: after, lotComplete: flow.complete, pending: rest && { qty: pending, lot: lot.number, stage: stage.name, poId: lot.productionOrderId } };
+  });
+  if (res.pending) {
+    const p = res.pending;
+    await notify(await usersWithPermission('stock.edit'), { title: `Lote ${p.lot}: ${p.qty} peça(s) pendentes em ${p.stage}`, body: d.pendingReason!, link: `/producao/ops/${p.poId}` });
+  }
+  return { log: res.log, lotComplete: res.lotComplete };
+}
+
+/** Registo rápido (escritório): várias etapas do percurso já feitas, de uma vez, pela ordem. */
+export async function quickRegister(actor: Actor, lotId: string, d: { quantity: number; steps: { stageId: string; operatorId?: string | null; supplierId?: string | null; cost: number }[] }) {
+  return prisma.$transaction(async (tx) => {
+    const order = new Map((await activeStages(tx)).map((s) => [s.id, s.order]));
+    const steps = [...d.steps].sort((a, b) => (order.get(a.stageId) ?? 0) - (order.get(b.stageId) ?? 0));
+    let lotComplete = false;
+    for (const st of steps) {
+      const log = await startStage(actor, { lotId, stageId: st.stageId, quantity: d.quantity, operatorId: st.operatorId, supplierId: st.supplierId }, tx);
+      ({ lotComplete } = await finishStage(actor, log.id, { qtyDone: d.quantity, qtyRejected: 0, qtyRework: 0, cost: st.cost, defects: [] }, tx));
+    }
+    return { lotComplete };
   });
 }
 

@@ -5,7 +5,7 @@ import { audit } from '../../lib/audit';
 import { AppError, notFound, unauthorized } from '../../lib/errors';
 import { prisma } from '../../lib/prisma';
 import { floorOverview } from '../dashboard/routes';
-import { lotFlow } from '../production/calc';
+import { lotFlow, routeOf } from '../production/calc';
 import { pinLookup } from '../production/config.routes';
 import { finishStage, startStage, type Actor } from '../production/service';
 
@@ -51,7 +51,7 @@ export async function floorRoutes(app: FastifyInstance) {
       },
     });
     if (!lot) throw notFound('Lote');
-    const stages = await prisma.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } });
+    const stages = routeOf(await prisma.productionStage.findMany({ where: { active: true }, orderBy: { order: 'asc' } }), lot.stageIds);
     const f = lotFlow(lot.quantity, stages, lot.logs);
     return {
       ...lot,

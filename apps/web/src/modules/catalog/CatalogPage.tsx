@@ -8,6 +8,7 @@ import { api, toQuery } from '../../lib/api';
 import { errMsg } from '../../lib/format';
 import { useAppSettings, useStages } from '../../lib/options';
 import { useApi, type Page } from '../../lib/useApi';
+import { RoutePicker } from '../production/StageForms';
 
 type Row = { id: string; reference: string; name: string; basePrice: number; costPrice: number; category: string | null; brand: string | null; active: boolean; photos: string[]; _count: { bom: number } };
 type Model = {
@@ -25,6 +26,7 @@ type Model = {
   active: boolean;
   bom: { stockItemId: string; size: string | null; consumption: string; stockItem: { id: string; code: string; name: string; unit: string; avgCost: string } }[];
   standardTimes: { stageId: string; minutesPerPiece: string }[];
+  stageIds: string[];
 };
 
 export function CatalogPage() {
@@ -84,6 +86,7 @@ export function ModelEditPage() {
   const [photos, setPhotos] = useState<string[]>([]);
   const [bom, setBom] = useState<BomRow[]>([]);
   const [times, setTimes] = useState<Record<string, string>>({});
+  const [stageIds, setStageIds] = useState<string[]>([]);
   const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
   const m = res.data;
 
@@ -92,6 +95,7 @@ export function ModelEditPage() {
     setF({ reference: m.reference, name: m.name, basePrice: m.basePrice, costPrice: m.costPrice, category: m.category ?? '', brand: m.brand ?? '', unit: m.unit, vatRate: m.vatRate, description: m.description ?? '', active: m.active });
     setPhotos(m.photos);
     setBom(m.bom.map((b) => ({ item: itemOpt(b.stockItem), avgCost: Number(b.stockItem.avgCost), size: b.size ?? '', consumption: String(Number(b.consumption)) })));
+    setStageIds(m.stageIds);
     setTimes(Object.fromEntries(m.standardTimes.map((t) => [t.stageId, String(Number(t.minutesPerPiece))])));
   }, [m]);
 
@@ -115,6 +119,7 @@ export function ModelEditPage() {
     const body = {
       ...f,
       photos,
+      stageIds,
       bom: bom.map((b) => ({ stockItemId: b.item!.id, size: b.size || null, consumption: b.consumption })),
       standardTimes: Object.entries(times).filter(([, v]) => Number(v) > 0).map(([stageId, v]) => ({ stageId, minutesPerPiece: v })),
     };
@@ -191,6 +196,12 @@ export function ModelEditPage() {
             ))}
           </div>
           {editable && <Button type="button" variant="secondary" className="mt-3" onClick={() => setBom([...bom, { item: null, avgCost: 0, size: '', consumption: '' }])}>+ Material</Button>}
+        </Card>
+
+        <Card className="p-5">
+          <h3 className="mb-1 text-sm font-semibold">Percurso de produção</h3>
+          <p className="mb-3 text-xs text-slate-500">Etapas sugeridas nas encomendas deste modelo (ajustáveis em cada encomenda). Peça comprada pronta: só "Compra ao fornecedor".</p>
+          <RoutePicker value={stageIds} disabled={!editable} onChange={setStageIds} />
         </Card>
 
         <Card className="p-5">

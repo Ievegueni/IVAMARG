@@ -131,11 +131,13 @@ export async function productionOrderPdf(po: PO): Promise<Buffer> {
   if (po.lots.length) {
     // Uma coluna por etapa: quantidade já concluída, ou espaço para registar à mão.
     section('Lotes e etapas');
+    // Só as etapas usadas por algum lote; "-" = fora do percurso do lote.
+    const stages = po.stages.filter((s) => po.lots.some((l) => l.flow.some((f) => f.stageId === s.id)));
     const fixed = 200;
-    const sw = (width - fixed) / Math.max(po.stages.length, 1);
+    const sw = (width - fixed) / Math.max(stages.length, 1);
     table(
-      [{ label: 'Lote', w: 88 }, { label: 'Modelo', w: 60 }, { label: 'Tam.', w: 26, align: 'center' }, { label: 'Qtd', w: 26, align: 'right' }, ...po.stages.map((s) => ({ label: s.name.replace('/', '/ '), w: sw, align: 'center' as const }))],
-      po.lots.map((l) => [l.number, l.productModel.reference, l.size ?? '-', String(l.quantity), ...l.flow.map((f) => (f.done ? String(f.done) : ''))]),
+      [{ label: 'Lote', w: 88 }, { label: 'Modelo', w: 60 }, { label: 'Tam.', w: 26, align: 'center' }, { label: 'Qtd', w: 26, align: 'right' }, ...stages.map((s) => ({ label: s.name.replace('/', '/ '), w: sw, align: 'center' as const }))],
+      po.lots.map((l) => [l.number, l.productModel.reference, l.size ?? '-', String(l.quantity), ...stages.map((s) => { const f = l.flow.find((x) => x.stageId === s.id); return !f ? '-' : f.done ? String(f.done) : ''; })]),
     );
   }
 

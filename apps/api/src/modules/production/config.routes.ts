@@ -31,7 +31,9 @@ export async function productionConfigRoutes(app: FastifyInstance) {
     app.patch<Id>(`${path}/:id`, edit, async (req) => {
       const before = await model.findUnique({ where: { id: req.params.id } });
       if (!before) throw notFound();
-      const after = await model.update({ where: { id: req.params.id }, data: schema.partial().parse(req.body) });
+      // Só os campos enviados (no Zod 4 os defaults aplicam-se mesmo em partial()).
+      const data = Object.fromEntries(Object.entries(schema.partial().parse(req.body)).filter(([k]) => k in (req.body as object)));
+      const after = await model.update({ where: { id: req.params.id }, data });
       await audit(ctxOf(req), { entity, entityId: req.params.id, action: 'update', before, after });
       return after;
     });

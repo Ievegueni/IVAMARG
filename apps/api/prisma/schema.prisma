@@ -220,6 +220,7 @@ model ProductionStage {
   sectionId     String?
   section       ProductionSection? @relation(fields: [sectionId], references: [id])
   active        Boolean            @default(true)
+  isDefault     Boolean            @default(true) // entra no percurso padrão (false = só quando escolhida, ex.: compra ao fornecedor)
   logs          StageLog[]         @relation("LogStage")
   reworkLogs    StageLog[]         @relation("ReworkStage")
   rates         StageRate[]
@@ -464,6 +465,7 @@ model OrderLine {
   color          String?
   colors         Json? // boneco: { garment, parts: { body: "#1e3a8a", ... } }
   details        String?
+  stageIds       String[]              @default([]) // percurso de etapas desta linha (vazio = percurso padrão)
   quantity       Int
   unitPrice      Int
   total          Int
@@ -703,24 +705,24 @@ enum PurchaseStatus {
 }
 
 model Purchase {
-  id          String         @id @default(cuid())
-  number      String         @unique
-  supplierId  String
-  supplier    Supplier       @relation(fields: [supplierId], references: [id])
-  warehouseId String
-  status      PurchaseStatus @default(DRAFT)
-  expectedAt  DateTime?      @db.Date
-  receivedAt  DateTime?
-  total       Int            @default(0)
-  notes       String?
+  id             String         @id @default(cuid())
+  number         String         @unique
+  supplierId     String
+  supplier       Supplier       @relation(fields: [supplierId], references: [id])
+  warehouseId    String
+  status         PurchaseStatus @default(DRAFT)
+  expectedAt     DateTime?      @db.Date
+  receivedAt     DateTime?
+  total          Int            @default(0)
+  notes          String?
   businessLineId String? // ramo para onde vai a despesa (sem relação Prisma)
-  payableId   String?        @unique // dívida ao fornecedor criada na recepção
-  payable     Payable?       @relation(fields: [payableId], references: [id])
-  lines       PurchaseLine[]
-  createdAt   DateTime       @default(now())
-  updatedAt   DateTime       @updatedAt
-  createdById String?
-  deletedAt   DateTime?
+  payableId      String?        @unique // dívida ao fornecedor criada na recepção
+  payable        Payable?       @relation(fields: [payableId], references: [id])
+  lines          PurchaseLine[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  createdById    String?
+  deletedAt      DateTime?
 }
 
 model PurchaseLine {
@@ -769,23 +771,23 @@ model InventoryLine {
 
 /// Bens da empresa (património): equipamentos, máquinas, viaturas, mobiliário… Não confundir com stock (consumível).
 model Asset {
-  id           String    @id @default(cuid())
-  number       String    @unique // BEM-AAAA-0001
-  name         String
-  category     String // backoffice assets.categories
-  serialNumber String?
-  location     String?
-  responsible  String?
-  acquiredAt   DateTime? @db.Date
-  quantity     Int       @default(1) // unidades iguais na mesma linha
-  value        Int       @default(0) // valor de aquisição por unidade (Kz); total = quantity × value
-  status       String    @default("IN_USE") // IN_USE, IN_REPAIR, STORED, WRITTEN_OFF
+  id             String    @id @default(cuid())
+  number         String    @unique // BEM-AAAA-0001
+  name           String
+  category       String // backoffice assets.categories
+  serialNumber   String?
+  location       String?
+  responsible    String?
+  acquiredAt     DateTime? @db.Date
+  quantity       Int       @default(1) // unidades iguais na mesma linha
+  value          Int       @default(0) // valor de aquisição por unidade (Kz); total = quantity × value
+  status         String    @default("IN_USE") // IN_USE, IN_REPAIR, STORED, WRITTEN_OFF
   businessLineId String? // ramo a que o bem está afecto (sem relação Prisma: filtrar por businessLineId)
-  notes        String?
-  createdById  String?
-  createdAt    DateTime  @default(now())
-  updatedAt    DateTime  @updatedAt
-  deletedAt    DateTime?
+  notes          String?
+  createdById    String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+  deletedAt      DateTime?
 
   @@index([category])
   @@index([businessLineId])
@@ -805,6 +807,7 @@ model ProductModel {
   vatRate       Int                   @default(14) // taxa de IVA em %
   description   String?
   photos        String[] // data URLs (até haver Cloudinary)
+  stageIds      String[]              @default([]) // percurso sugerido nas encomendas (vazio = percurso padrão)
   active        Boolean               @default(true)
   bom           BomLine[]
   standardTimes StandardTime[]
@@ -950,6 +953,7 @@ model Lot {
   productModel      ProductModel    @relation(fields: [productModelId], references: [id])
   size              String?
   quantity          Int
+  stageIds          String[]        @default([]) // percurso gravado ao libertar (vazio = lotes antigos: percurso padrão)
   status            LotStatus       @default(OPEN)
   logs              StageLog[]
   createdAt         DateTime        @default(now())
@@ -1175,28 +1179,28 @@ enum ConversationStatus {
 
 /// Uma conversa por canal + contacto externo (telefone, PSID/IGSID, email).
 model Conversation {
-  id            String             @id @default(cuid())
-  channel       ChannelType
-  externalId    String
-  contactName   String?
-  clientId      String?
-  assigneeId    String?
-  assignee      User?              @relation("ConversationAssignee", fields: [assigneeId], references: [id])
-  status        ConversationStatus @default(OPEN)
-  lastMessageAt DateTime           @default(now())
-  lastInboundAt DateTime? // abre a janela de 24h
-  callConsentAt DateTime? // cliente autorizou chamadas da empresa (WhatsApp)
-  calls         CallLog[]
-  unread        Int                @default(0)
-  messages      Message[]
+  id             String             @id @default(cuid())
+  channel        ChannelType
+  externalId     String
+  contactName    String?
+  clientId       String?
+  assigneeId     String?
+  assignee       User?              @relation("ConversationAssignee", fields: [assigneeId], references: [id])
+  status         ConversationStatus @default(OPEN)
+  lastMessageAt  DateTime           @default(now())
+  lastInboundAt  DateTime? // abre a janela de 24h
+  callConsentAt  DateTime? // cliente autorizou chamadas da empresa (WhatsApp)
+  calls          CallLog[]
+  unread         Int                @default(0)
+  messages       Message[]
   /// Número WhatsApp (departamento) da conversa; null = canais sem departamento ou número do .env.
-  accountId     String?
-  account       WhatsAppAccount?   @relation(fields: [accountId], references: [id])
+  accountId      String?
+  account        WhatsAppAccount?   @relation(fields: [accountId], references: [id])
   /// Conta de email (departamento) por onde a conversa de email sai.
   emailAccountId String?
-  emailAccount   EmailAccount?     @relation(fields: [emailAccountId], references: [id])
-  createdAt     DateTime           @default(now())
-  updatedAt     DateTime           @updatedAt
+  emailAccount   EmailAccount?      @relation(fields: [emailAccountId], references: [id])
+  createdAt      DateTime           @default(now())
+  updatedAt      DateTime           @updatedAt
 
   /// Índice criado com NULLS NOT DISTINCT na migração (accountId null conta como valor).
   @@unique([channel, externalId, accountId, emailAccountId])
@@ -1247,42 +1251,42 @@ model MessageTemplate {
 }
 
 model Automation {
-  id         String          @id @default(cuid())
-  name       String
-  trigger    String // PROPOSAL_SENT, ORDER_READY, PAYMENT_OVERDUE, TASK_DUE, DOCUMENT_EXPIRING
-  channel    ChannelType
-  templateId String
-  template   MessageTemplate @relation(fields: [templateId], references: [id])
-  recipient  String // CLIENT, ASSIGNEE, DIRECTION
+  id             String           @id @default(cuid())
+  name           String
+  trigger        String // PROPOSAL_SENT, ORDER_READY, PAYMENT_OVERDUE, TASK_DUE, DOCUMENT_EXPIRING
+  channel        ChannelType
+  templateId     String
+  template       MessageTemplate  @relation(fields: [templateId], references: [id])
+  recipient      String // CLIENT, ASSIGNEE, DIRECTION
   /// Número WhatsApp por onde sai (canal WHATSAPP).
-  accountId  String?
-  account    WhatsAppAccount? @relation(fields: [accountId], references: [id])
+  accountId      String?
+  account        WhatsAppAccount? @relation(fields: [accountId], references: [id])
   /// Conta de email por onde sai (canal EMAIL). Vazio = conta do sistema.
   emailAccountId String?
-  emailAccount   EmailAccount? @relation(fields: [emailAccountId], references: [id])
-  active     Boolean         @default(true)
-  createdAt  DateTime        @default(now())
-  updatedAt  DateTime        @updatedAt
+  emailAccount   EmailAccount?    @relation(fields: [emailAccountId], references: [id])
+  active         Boolean          @default(true)
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
 }
 
 /// Conta de email (SMTP) de um departamento. A palavra-passe nunca sai pela API.
 /// isDefault = conta do sistema (recuperação de password, alertas, notificações).
 model EmailAccount {
-  id            String         @id @default(cuid())
-  name          String
-  department    String
-  fromName      String?
-  fromEmail     String         @unique
-  smtpHost      String
-  smtpPort      Int            @default(587)
-  smtpUser      String?
-  smtpPass      String?
-  isDefault     Boolean        @default(false)
-  active        Boolean        @default(true)
+  id              String         @id @default(cuid())
+  name            String
+  department      String
+  fromName        String?
+  fromEmail       String         @unique
+  smtpHost        String
+  smtpPort        Int            @default(587)
+  smtpUser        String?
+  smtpPass        String?
+  isDefault       Boolean        @default(false)
+  active          Boolean        @default(true)
   /// Receção por IMAP: o worker lê a caixa (sem marcar como lida) e cria conversas na Caixa de entrada.
-  imapEnabled     Boolean   @default(false)
+  imapEnabled     Boolean        @default(false)
   imapHost        String?
-  imapPort        Int       @default(993)
+  imapPort        Int            @default(993)
   /// null = usa o utilizador/palavra-passe do SMTP.
   imapUser        String?
   imapPass        String?
@@ -1290,10 +1294,10 @@ model EmailAccount {
   imapLastUid     Int?
   imapCheckedAt   DateTime?
   imapError       String?
-  conversations Conversation[]
-  automations   Automation[]
-  createdAt     DateTime       @default(now())
-  updatedAt     DateTime       @updatedAt
+  conversations   Conversation[]
+  automations     Automation[]
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
 }
 
 /// Número WhatsApp Business (Cloud API) de um departamento. O token nunca sai pela API.

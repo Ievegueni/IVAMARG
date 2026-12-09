@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { computeRequirements, costSummary, deviationPct, labourCost, lotFlow, margin, pieceRate, splitLots, type LogLite } from './calc';
+import { computeRequirements, costSummary, deviationPct, labourCost, lotFlow, margin, pieceRate, routeOf, splitLots, type LogLite } from './calc';
 
 describe('necessidades de material', () => {
   const bom = [
@@ -69,6 +69,16 @@ describe('fluxo entre etapas', () => {
 
   it('não está completo com registos em curso', () => {
     expect(lotFlow(5, stages, [log('corte', 5, 0, 0, false)]).complete).toBe(false);
+  });
+
+  it('percurso do lote: salta etapas fora do percurso (peça comprada só bordada)', () => {
+    const all = [{ id: 'compra', order: 0, isDefault: false }, ...stages.map((s) => ({ ...s, isDefault: true }))];
+    expect(routeOf(all, []).map((s) => s.id)).toEqual(['corte', 'costura', 'qc', 'emb']);
+    const route = routeOf(all, ['compra', 'qc', 'emb']);
+    const r = lotFlow(2, route, [log('compra', 2, 2), log('qc', 2, 2), log('emb', 2, 2)]);
+    expect(r.flow.get('qc')!.inflow).toBe(2);
+    expect(r.flow.has('corte')).toBe(false);
+    expect(r.complete).toBe(true);
   });
 });
 

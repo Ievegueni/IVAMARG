@@ -43,6 +43,8 @@ export function ProductionOrderPage() {
   if (res.error) return <Alert>{res.error}</Alert>;
   if (!po) return <div className="text-slate-500">A carregar…</div>;
   const lot = po.lots.find((l) => l.id === lotId);
+  // Colunas: só as etapas usadas por algum lote.
+  const used = po.stages.filter((s) => po.lots.some((l) => l.flow.some((f) => f.stageId === s.id)));
 
   const act = async (path: string, body?: unknown, ok?: string) => {
     setMsg(undefined);
@@ -142,7 +144,7 @@ export function ProductionOrderPage() {
                 <thead className="border-b border-slate-200 bg-slate-50 text-xs text-slate-500">
                   <tr>
                     <th className="px-3 py-2 text-left font-medium">Lote</th>
-                    {po.stages.map((s) => <th key={s.id} className="px-2 py-2 font-medium whitespace-nowrap">{s.name}</th>)}
+                    {used.map((s) => <th key={s.id} className="px-2 py-2 font-medium whitespace-nowrap">{s.name}</th>)}
                     <th className="px-3 py-2 font-medium">Estado</th>
                   </tr>
                 </thead>
@@ -150,7 +152,9 @@ export function ProductionOrderPage() {
                   {po.lots.map((l) => (
                     <tr key={l.id} className="cursor-pointer hover:bg-slate-50" onClick={() => setLotId(l.id)}>
                       <td className="px-3 py-2 whitespace-nowrap"><div className="font-medium">{l.number}</div><div className="text-xs text-slate-500">{l.productModel.reference} · {l.size ?? '-'} · {l.quantity} pç</div></td>
-                      {l.flow.map((f) => {
+                      {used.map((s) => {
+                        const f = l.flow.find((x) => x.stageId === s.id);
+                        if (!f) return <td key={s.id} className="px-2 py-2 text-center text-xs text-slate-300" title="Fora do percurso deste lote">-</td>;
                         const full = f.done > 0 && f.done + f.rejected >= f.inflow && f.inflow > 0 && !f.inProgress;
                         return (
                           <td key={f.stageId} className="px-2 py-2 text-center">
@@ -229,7 +233,10 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
   const [supplier, setSupplier] = useState<Opt | null>(null);
   const [finishing, setFinishing] = useState<Log | null>(null);
   const [error, setError] = useState('');
-  const stage = po.stages.find((s) => s.id === start.stageId);
+  const [quick, setQuick] = useState(false);
+  // Percurso do lote (as etapas que o lote atravessa).
+  const route = po.stages.filter((s) => lot.flow.some((f) => f.stageId === s.id));
+  const stage = route.find((s) => s.id === start.stageId);
   const avail = lot.flow.find((f) => f.stageId === start.stageId)?.available ?? 0;
 
   const doStart = async (e: FormEvent) => {
@@ -253,7 +260,7 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
   if (finishing) {
     return (
       <Modal open title={`Concluir ${finishing.stage.name} - ${lot.number}`} onClose={() => setFinishing(null)}>
-        <FinishForm log={finishing} stage={po.stages.find((s) => s.id === finishing.stageId)!} stages={po.stages} defectTypes={defectTypes} onSubmit={finish} />
+        <FinishForm log={finishing} stage={route.find((s) => s.id === finishing.stageId)!} stages={route} defectTypes={defectTypes} onSubmit={finish} />
       </Modal>
     );
   }
@@ -262,7 +269,7 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
       <div className="space-y-4">
         <div className="text-sm text-slate-600">{lot.productModel.reference} {lot.productModel.name} · tamanho {lot.size ?? '-'} · {lot.quantity} peças · concluídas {lot.finished}{lot.scrapped ? ` · refugo ${lot.scrapped}` : ''}</div>
         <Table head={['Etapa', 'Entrada', 'Feitas', 'Disp.']}>
-          {po.stages.map((s) => {
+          {route.map((s) => {
             const f = lot.flow.find((x) => x.stageId === s.id)!;
             return <tr key={s.id}><Td>{s.name}</Td><Td className="text-right">{f.inflow}</Td><Td className="text-right">{f.done}{f.inProgress ? ` (+${f.inProgress})` : ''}</Td><Td className="text-right font-medium">{f.available || '-'}</Td></tr>;
           })}
@@ -283,7 +290,11 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
             ))}
           </ul>
         </div>
-        {canEdit && (
+        {canEdit && lot.status === 'OPEN' && (
+          <button type="button" className="text-sm text-brand-600 hover:underline" onClick={() => setQuick(!quick)}>{quick ? '← Iniciar uma etapa' : 'Registo rápido: várias etapas já feitas →'}</button>
+        )}
+        {canEdit && quick && <QuickForm lot={lot} route={route} operators={operators} onDone={() => { setQuick(false); reload(); }} />}
+        {canEdit && !quick && (
           <form onSubmit={doStart} className="space-y-3 rounded-lg bg-slate-50 p-3">
             <h4 className="text-sm font-semibold">Iniciar etapa</h4>
             <Alert>{error}</Alert>
@@ -291,7 +302,7 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
               <Field label="Etapa">
                 <Select required value={start.stageId} onChange={(e) => setStart({ ...start, stageId: e.target.value })}>
                   <option value="">-</option>
-                  {po.stages.map((s) => {
+                  {route.map((s) => {
                     const a = lot.flow.find((f) => f.stageId === s.id)!.available;
                     return <option key={s.id} value={s.id} disabled={!a}>{s.name} ({a} disp.)</option>;
                   })}
@@ -315,5 +326,54 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
         )}
       </div>
     </Modal>
+  );
+}
+
+/** Registo rápido: várias etapas do percurso já feitas, cada uma com o seu operador (ou fornecedor). */
+function QuickForm({ lot, route, operators, onDone }: { lot: Lot; route: StageInfo[]; operators: { id: string; name: string }[]; onDone: () => void }) {
+  type Step = { on: boolean; operatorId: string; supplier: Opt | null; cost: number };
+  const [steps, setSteps] = useState<Record<string, Step>>(() => Object.fromEntries(route.map((s) => [s.id, { on: !!lot.flow.find((f) => f.stageId === s.id)?.available, operatorId: '', supplier: null, cost: 0 }])));
+  const first = route.find((s) => steps[s.id].on);
+  const max = first ? lot.flow.find((f) => f.stageId === first.id)!.available : 0;
+  const [qty, setQty] = useState('');
+  const [error, setError] = useState('');
+  const set = (id: string, d: Partial<Step>) => setSteps({ ...steps, [id]: { ...steps[id], ...d } });
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    try {
+      await api(`/production/lots/${lot.id}/quick`, {
+        method: 'POST',
+        body: { quantity: Number(qty || max), steps: route.filter((s) => steps[s.id].on).map((s) => ({ stageId: s.id, operatorId: steps[s.id].operatorId || null, supplierId: steps[s.id].supplier?.id ?? null, cost: steps[s.id].cost })) },
+      });
+      onDone();
+    } catch (err) {
+      setError(errMsg(err));
+    }
+  };
+  return (
+    <form onSubmit={submit} className="space-y-3 rounded-lg bg-slate-50 p-3">
+      <h4 className="text-sm font-semibold">Registo rápido</h4>
+      <p className="text-xs text-slate-500">Marca as etapas já feitas: ficam registadas como iniciadas e concluídas, pela ordem, com a mesma quantidade.</p>
+      <Alert>{error}</Alert>
+      <Field label={`Quantidade (máx. ${max})`}><Input type="number" min={1} max={max} placeholder={String(max)} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+      <div className="space-y-2">
+        {route.map((s) => (
+          <div key={s.id} className="grid items-center gap-2 sm:grid-cols-[180px_1fr_120px]">
+            <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={steps[s.id].on} onChange={(e) => set(s.id, { on: e.target.checked })} /> {s.name}</label>
+            {!steps[s.id].on ? <span /> : s.type === 'EXTERNAL' ? (
+              <SupplierSelect all value={steps[s.id].supplier} onChange={(o) => set(s.id, { supplier: o })} />
+            ) : (
+              <Select required={s.type === 'INTERNAL'} value={steps[s.id].operatorId} onChange={(e) => set(s.id, { operatorId: e.target.value })}>
+                <option value="">{s.type === 'QUALITY' ? 'Inspector (opcional)' : 'Operador…'}</option>
+                {operators.map((o) => <option key={o.id} value={o.id}>{o.name}</option>)}
+              </Select>
+            )}
+            {steps[s.id].on && s.type === 'EXTERNAL' ? <Input type="number" min={0} step={1} placeholder="Custo (Kz)" value={steps[s.id].cost || ''} onChange={(e) => set(s.id, { cost: Number(e.target.value) })} /> : <span />}
+          </div>
+        ))}
+      </div>
+      <Button type="submit" disabled={!first || !max}>Registar</Button>
+    </form>
   );
 }

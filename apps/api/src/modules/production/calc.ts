@@ -39,6 +39,10 @@ export function splitLots(sizeGrid: Record<string, number>, lotSize: number) {
 }
 
 export type StageLite = { id: string; order: number };
+
+/** Etapas por onde o lote passa: as do percurso gravado, senão as do percurso padrão (`isDefault`). */
+export const routeOf = <S extends StageLite & { isDefault: boolean }>(stages: S[], stageIds: string[]) =>
+  stages.filter((s) => (stageIds.length ? stageIds.includes(s.id) : s.isDefault));
 export type LogLite = { stageId: string; qtyIn: number; qtyDone: number; qtyRejected: number; qtyRework: number; reworkStageId: string | null; finishedAt: Date | null };
 export type StageFlow = { inflow: number; started: number; inProgress: number; done: number; rejected: number; available: number };
 

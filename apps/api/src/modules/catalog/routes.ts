@@ -22,7 +22,7 @@ export async function catalogRoutes(app: FastifyInstance) {
       ...(q.search && { OR: [{ reference: { contains: q.search, mode: 'insensitive' as const } }, { name: { contains: q.search, mode: 'insensitive' as const } }] }),
     };
     const [items, total] = await Promise.all([
-      prisma.productModel.findMany({ where, select: { id: true, reference: true, name: true, basePrice: true, costPrice: true, category: true, brand: true, active: true, photos: true, _count: { select: { bom: true } } }, ...pageArgs(q, ['reference', 'name'], { reference: 'asc' }) }),
+      prisma.productModel.findMany({ where, select: { id: true, reference: true, name: true, basePrice: true, costPrice: true, category: true, brand: true, active: true, photos: true, stageIds: true, _count: { select: { bom: true } } }, ...pageArgs(q, ['reference', 'name'], { reference: 'asc' }) }),
       prisma.productModel.count({ where }),
     ]);
     // Só a primeira foto na listagem (data URLs são pesadas).

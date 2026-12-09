@@ -209,6 +209,9 @@ Configurável sem código:
 - **Boneco**: `OrderLine.colors` = `{ garment, parts: { parte: "#rrggbb" } }`; figuras (camisa, bata, calça) em `packages/shared/src/garments.ts`, desenhadas no browser (SVG) e no PDF da OP (mesmos paths).
 - Linha da encomenda mostra as fotos do modelo escolhido.
 - Logótipo (`company.logo`) em todos os PDFs (`apps/api/src/lib/pdf.ts`).
+- **Percurso de etapas**: `ProductModel.stageIds` (sugestão) → `OrderLine.stageIds` (ajustável só nessa encomenda) → gravado em `Lot.stageIds` ao libertar. Vazio = etapas com `isDefault`. Etapa fora do padrão (seed: "Compra ao fornecedor", externa) só entra quando escolhida: peça comprada pronta = só essa etapa; comprada e bordada = compra + bordado + qualidade + embalagem. `routeOf` em `calc.ts`.
+- **Conclusão parcial**: concluídas + rejeitadas (+ retrabalho) < iniciadas exige motivo; o resto fica num novo registo em curso (`notes: "Pendente: …"`, mesmo operador e início) e notifica quem tem `stock.edit`. Não conta como refugo.
+- **Registo rápido** (escritório, `POST /production/lots/:id/quick`): várias etapas do percurso iniciadas e concluídas de uma vez, pela ordem, numa transacção.
 - **Visão do gestor** no chão de fábrica: operador com `supervisor` (PIN) ou utilizador com `production.view`; peças por etapa, quem está a trabalhar em quê (parado > `production.stalledHours`), OPs e atrasos; actualiza a cada 30 s.
 
 **Ecrã de chão de fábrica** (mobile-first)

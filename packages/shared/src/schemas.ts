@@ -163,6 +163,7 @@ export const orderLineSchema = z.object({
   // Boneco: cor por parte da peça (figura de GARMENTS).
   colors: z.object({ garment: z.enum(['SHIRT', 'COAT', 'TROUSERS']), parts: z.record(z.string().max(30), z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida')) }).optional().nullable(),
   details: optText,
+  stageIds: z.array(z.string()).default([]), // percurso de etapas (vazio = padrão)
   quantity: z.coerce.number().int().min(0).optional(), // se a grelha estiver vazia
   unitPrice: z.coerce.number().int().min(0),
 });
@@ -266,6 +267,7 @@ export const productModelSchema = z.object({
   vatRate: z.coerce.number().int().min(0).max(100).default(14),
   description: optText,
   photos: z.array(z.string().startsWith('data:image/')).max(4).default([]),
+  stageIds: z.array(z.string()).default([]), // percurso sugerido nas encomendas (vazio = padrão)
   active: z.boolean().default(true),
   bom: z.array(z.object({ stockItemId: z.string().min(1), size: z.string().trim().optional().nullable().transform((v) => v || null), consumption: z.coerce.number().positive('Consumo > 0') })).default([]),
   standardTimes: z.array(z.object({ stageId: z.string(), minutesPerPiece: z.coerce.number().positive() })).default([]),
@@ -278,6 +280,7 @@ export const productionStageSchema = z.object({
   type: z.enum(keys(STAGE_TYPE)).default('INTERNAL'),
   sectionId: z.string().optional().nullable(),
   active: z.boolean().default(true),
+  isDefault: z.boolean().default(true),
 });
 export const operatorSchema = z.object({
   name: z.string().trim().min(2, 'Nome obrigatório'),
@@ -310,6 +313,12 @@ export const stageFinishSchema = z.object({
   cost: z.coerce.number().int().min(0).default(0), // etapa externa
   defects: z.array(z.object({ defectTypeId: z.string(), quantity: z.coerce.number().int().positive() })).default([]),
   notes: optText,
+  pendingReason: optText, // conclusão parcial: o resto fica em curso
+});
+/** Registo rápido: várias etapas já feitas, de uma vez. */
+export const stageQuickSchema = z.object({
+  quantity: z.coerce.number().int().positive('Quantidade > 0'),
+  steps: z.array(z.object({ stageId: z.string(), operatorId: z.string().optional().nullable(), supplierId: z.string().optional().nullable(), cost: z.coerce.number().int().min(0).default(0) })).min(1, 'Escolha pelo menos uma etapa'),
 });
 
 // ─── S3: documentos, tarefas, agenda, facturação ───

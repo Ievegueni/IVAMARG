@@ -1,4 +1,4 @@
-import { hasPermission, issueSchema, listQuerySchema, releaseSchema, stageFinishSchema, stageStartSchema } from '@ivamarg/shared';
+import { hasPermission, issueSchema, listQuerySchema, releaseSchema, stageFinishSchema, stageQuickSchema, stageStartSchema } from '@ivamarg/shared';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
@@ -40,6 +40,7 @@ export async function productionRoutes(app: FastifyInstance) {
   // Registo de etapas pelo escritório (escolhe operador / fornecedor).
   app.post('/logs', edit, (req) => po.startStage(ctxOf(req), stageStartSchema.parse(req.body)));
   app.post<Id>('/logs/:id/finish', edit, (req) => po.finishStage(ctxOf(req), req.params.id, stageFinishSchema.parse(req.body)));
+  app.post<Id>('/lots/:id/quick', edit, (req) => po.quickRegister(ctxOf(req), req.params.id, stageQuickSchema.parse(req.body)));
 
   app.get<Id>('/order-margin/:id', { preHandler: app.guard('production.view') }, (req) => po.orderMargin(req.params.id));
   // Remuneração: quem aprova produção ou o financeiro (não basta ver encomendas).

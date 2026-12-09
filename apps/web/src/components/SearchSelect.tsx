@@ -57,7 +57,7 @@ export const itemOpt = (i: { id: string; code: string; name: string; unit: strin
 export const ItemSelect = (p: { value: Opt | null; onChange: (o: (Opt & { raw: StockItemRow }) | null) => void; disabled?: boolean }) => (
   <SearchSelect<StockItemRow> path="/stock/items" map={itemOpt} placeholder="Artigo (código ou nome)…" {...p} />
 );
-export type ModelRow = { id: string; reference: string; name: string; basePrice: number };
+export type ModelRow = { id: string; reference: string; name: string; basePrice: number; stageIds: string[] };
 export const modelOpt = (m: { id: string; reference: string; name: string }): Opt => ({ id: m.id, label: `${m.reference} - ${m.name}` });
 export const ModelSelect = (p: { value: Opt | null; onChange: (o: (Opt & { raw: ModelRow }) | null) => void; disabled?: boolean }) => (
   <SearchSelect<ModelRow> path="/catalog" map={modelOpt} placeholder="Modelo do catálogo…" {...p} />

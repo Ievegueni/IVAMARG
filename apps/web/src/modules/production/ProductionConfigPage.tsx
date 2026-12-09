@@ -46,7 +46,7 @@ function StagesTab() {
           <tr key={s.id} className={s.active ? '' : 'opacity-50'}>
             <Td>{s.order}</Td><Td className="font-medium">{s.name}</Td><Td>{STAGE_TYPE[s.type]}</Td>
             <Td>{sections.data?.find((x) => x.id === s.sectionId)?.name ?? '-'}</Td>
-            <Td>{s.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}</Td>
+            <Td>{s.active ? <Badge tone="green">Activa</Badge> : <Badge>Inactiva</Badge>}{s.active && !s.isDefault && <Badge tone="slate"> Opcional</Badge>}</Td>
             <Td className="text-right">{editable && <button className="text-brand-600 hover:underline" onClick={() => setEditing(s)}>Editar</button>}</Td>
           </tr>
         ))}
@@ -60,7 +60,7 @@ function StagesTab() {
 }
 
 function StageForm({ stage, sections, nextOrder, onClose, onSave }: { stage: PStage | null; sections: Section[]; nextOrder: number; onClose: () => void; onSave: (b: object) => void }) {
-  const [f, setF] = useState({ name: stage?.name ?? '', order: stage?.order ?? nextOrder, type: stage?.type ?? 'INTERNAL', sectionId: stage?.sectionId ?? '', active: stage?.active ?? true });
+  const [f, setF] = useState({ name: stage?.name ?? '', order: stage?.order ?? nextOrder, type: stage?.type ?? 'INTERNAL', sectionId: stage?.sectionId ?? '', active: stage?.active ?? true, isDefault: stage?.isDefault ?? true });
   return (
     <Modal open title={stage ? 'Editar etapa' : 'Nova etapa'} onClose={onClose}>
       <form onSubmit={(e) => { e.preventDefault(); onSave({ ...f, sectionId: f.sectionId || null }); }} className="space-y-4">
@@ -82,6 +82,7 @@ function StageForm({ stage, sections, nextOrder, onClose, onSave }: { stage: PSt
           </Field>
         </div>
         <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.active} onChange={(e) => setF({ ...f, active: e.target.checked })} /> Activa</label>
+        <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="h-4 w-4 accent-brand-600" checked={f.isDefault} onChange={(e) => setF({ ...f, isDefault: e.target.checked })} /> Percurso padrão <span className="text-xs text-slate-500">(desmarcar = só quando escolhida na encomenda/modelo, ex.: compra ao fornecedor)</span></label>
         <p className="text-xs text-amber-700">Mudar a ordem ou desactivar etapas afecta o fluxo dos lotes em curso.</p>
         <div className="flex justify-end gap-2"><Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button><Button type="submit">Guardar</Button></div>
       </form>
