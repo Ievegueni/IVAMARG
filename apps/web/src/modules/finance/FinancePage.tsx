@@ -1,5 +1,5 @@
 import { COMMISSION_STATUS, EXPENSE_NATURE, formatDate, formatKz, PAYMENT_METHODS, SUPPLIER_KIND, RECEIVABLE_STATUS, RECURRENCE } from '@ivamarg/shared';
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { useAuth } from '../../app/auth';
 import { ClientSelect } from '../../components/ClientSelect';
@@ -30,6 +30,9 @@ export function FinancePage() {
     ['commissions', 'Comissões'],
   ].filter(Boolean) as ['dash' | 'receivables' | 'payables' | 'providers' | 'entries' | 'expenses' | 'investments' | 'budget' | 'commissions', string][]);
   const [tab, setTab] = useState(tabs.find((t) => t[0] === params.get('tab'))?.[0] ?? (params.get('status') ? 'receivables' : tabs[0][0]));
+  // Links internos (?tab=…) com a página já aberta também mudam de separador.
+  const fromUrl = tabs.find((t) => t[0] === params.get('tab'))?.[0];
+  useEffect(() => { if (fromUrl) setTab(fromUrl); }, [fromUrl]);
   return (
     <>
       <PageHeader title="Financeiro" />

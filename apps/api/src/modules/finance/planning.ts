@@ -70,14 +70,14 @@ export async function listInvestments(q: ListQuery & { status?: string; year?: n
     ...(q.search && { OR: [{ description: { contains: q.search, mode: 'insensitive' } }, { number: { contains: q.search, mode: 'insensitive' } }] }),
   };
   const [items, total] = await Promise.all([
-    prisma.investment.findMany({ where, include: { payables: true, supplier: { select: { id: true, name: true } }, category: { select: { name: true } } }, ...pageArgs(q, ['date', 'total', 'number'], { date: 'desc' }) }),
+    prisma.investment.findMany({ where, include: { payables: true, supplier: { select: { id: true, name: true, kind: true } }, category: { select: { name: true } } }, ...pageArgs(q, ['date', 'total', 'number'], { date: 'desc' }) }),
     prisma.investment.count({ where }),
   ]);
   return pageResult(items.map(summary), total, q);
 }
 
 export async function getInvestment(id: string) {
-  const i = await prisma.investment.findFirst({ where: { id, deletedAt: null }, include: { payables: { where: { deletedAt: null }, orderBy: [{ dueDate: 'asc' }, { description: 'asc' }] }, supplier: { select: { id: true, name: true } }, category: { select: { name: true } } } });
+  const i = await prisma.investment.findFirst({ where: { id, deletedAt: null }, include: { payables: { where: { deletedAt: null }, orderBy: [{ dueDate: 'asc' }, { description: 'asc' }] }, supplier: { select: { id: true, name: true, kind: true } }, category: { select: { name: true } } } });
   if (!i) throw notFound('Investimento');
   // Dívidas criadas na confirmação, pela ordem do plano (não são editáveis).
   return { ...summary(i), schedule: schedule(i).map((r, k) => ({ ...r, paid: i.payables[k]?.paid ?? 0, payableId: i.payables[k]?.id ?? null })) };

@@ -3,7 +3,7 @@ import type { Prisma } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
-import { AppError, notFound } from '../../lib/errors';
+import { AppError, forbidden, notFound } from '../../lib/errors';
 import { notify, usersWithPermission } from '../../lib/notify';
 import { getSetting } from '../../lib/settings';
 import { pageArgs, pageResult } from '../../lib/pagination';
@@ -61,6 +61,7 @@ export async function financeRoutes(app: FastifyInstance) {
   // ── Receitas e despesas ──
   // Sem "Ver todos": só os pedidos de despesa que o próprio fez (responsável de departamento).
   app.get('/entries', view, async (req) => {
+    if (!seesAll(req.currentUser!, 'finance') && !hasPermission(req.currentUser!, 'finance.create')) throw forbidden();
     const q = listQuerySchema.extend({ type: z.string().optional(), status: z.string().optional(), categoryId: z.string().optional(), businessLineId: z.string().optional(), from: z.coerce.date().optional(), to: z.coerce.date().optional(), entity: z.string().optional(), entityId: z.string().optional(), nature: z.string().optional(), department: z.string().optional() }).parse(req.query);
     const where: Prisma.FinancialEntryWhereInput = {
       deletedAt: null,

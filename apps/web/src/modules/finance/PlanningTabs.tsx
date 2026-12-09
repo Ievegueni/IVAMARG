@@ -15,7 +15,7 @@ const sum = (a: number[]) => a.reduce((s, v) => s + v, 0);
 // ─── Investimentos ───
 
 type Inv = {
-  id: string; number: string; description: string; kind: keyof typeof INVESTMENT_KIND; supplierId: string; supplier: { id: string; name: string }; categoryId: string; category: { name: string };
+  id: string; number: string; description: string; kind: keyof typeof INVESTMENT_KIND; supplierId: string; supplier: { id: string; name: string; kind?: string }; categoryId: string; category: { name: string };
   total: number; downPayment: number; interestRate: number; installments: number; date: string; firstDueDate: string; businessLineId: string | null; notes: string | null;
   status: keyof typeof INVESTMENT_STATUS; toPay: number; interest: number; paid: number; balance: number; nextDue: { dueDate: string; amount: number; overdue: boolean } | null;
 };
@@ -156,7 +156,7 @@ function InvestmentModal({ id, onClose, onChanged, onEdit }: { id: string; onClo
               ))}
             </Table>
           </Card>
-          {d.status !== 'PLANNED' && <p className="text-xs text-slate-500">Os pagamentos registam-se em <Link className="text-brand-600 hover:underline" to="/financeiro?tab=payables">Fornecedores</Link> ou Prestadores de serviço (procure por {d.number}).</p>}
+          {d.status !== 'PLANNED' && <p className="text-xs text-slate-500">Os pagamentos registam-se em <Link className="text-brand-600 hover:underline" to={`/financeiro?tab=${d.supplier.kind === 'PROVIDER' ? 'providers' : 'payables'}`} onClick={onClose}>{d.supplier.kind === 'PROVIDER' ? 'Prestadores de serviço' : 'Fornecedores'}</Link> (procure por {d.number}).</p>}
           <div className="flex flex-wrap gap-2">
             {d.status === 'PLANNED' && can('finance.approve') && <Button onClick={() => setConfirm('confirm')}>Confirmar aquisição</Button>}
             {d.status === 'PLANNED' && can('finance.edit') && <Button variant="secondary" onClick={() => onEdit(d)}>Editar</Button>}
