@@ -129,8 +129,15 @@ export async function createPayable(ctx: Ctx, d: z.output<typeof payableSchema>)
 }
 
 /** Pagamento a fornecedor/prestador: abate a dívida e lança a despesa (categoria e centro de custo da dívida). */
-export async function paySupplier(ctx: Ctx, payableId: string, d: { amount: number; method: string; paidAt: Date; reference?: string | null; notes?: string | null }) {
-  return prisma.$transaction(async (tx) => {
+type SupplierPaymentInput = { amount: number; method: string; paidAt: Date; reference?: string | null; notes?: string | null };
+
+export async function paySupplier(ctx: Ctx, payableId: string, d: SupplierPaymentInput) {
+  return prisma.$transaction((tx) => paySupplierTx(tx, ctx, payableId, d));
+}
+
+/** Igual a paySupplier, dentro de uma transacção já aberta (ex.: recepção de compra paga no acto). */
+export async function paySupplierTx(tx: Prisma.TransactionClient, ctx: Ctx, payableId: string, d: SupplierPaymentInput) {
+  {
     const [p] = await tx.$queryRaw<{ id: string; amount: number; paid: number }[]>`SELECT id, amount, paid FROM "Payable" WHERE id = ${payableId} AND "deletedAt" IS NULL FOR UPDATE`;
     if (!p) throw notFound('Dívida');
     if (d.amount > p.amount - p.paid) throw new AppError(400, 'OVERPAYMENT', `Valor acima do saldo em dívida (${formatKz(p.amount - p.paid)})`);
@@ -144,7 +151,7 @@ export async function paySupplier(ctx: Ctx, payableId: string, d: { amount: numb
     });
     await audit(ctx, { entity: 'SupplierPayment', entityId: sp.id, action: 'create', after: sp }, tx);
     return sp;
-  });
+  }
 }
 
 export async function cancelSupplierPayment(ctx: Ctx, id: string) {

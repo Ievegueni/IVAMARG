@@ -712,6 +712,9 @@ model Purchase {
   receivedAt  DateTime?
   total       Int            @default(0)
   notes       String?
+  businessLineId String? // ramo para onde vai a despesa (sem relação Prisma)
+  payableId   String?        @unique // dívida ao fornecedor criada na recepção
+  payable     Payable?       @relation(fields: [payableId], references: [id])
   lines       PurchaseLine[]
   createdAt   DateTime       @default(now())
   updatedAt   DateTime       @updatedAt
@@ -776,6 +779,7 @@ model Asset {
   quantity     Int       @default(1) // unidades iguais na mesma linha
   value        Int       @default(0) // valor de aquisição por unidade (Kz); total = quantity × value
   status       String    @default("IN_USE") // IN_USE, IN_REPAIR, STORED, WRITTEN_OFF
+  businessLineId String? // ramo a que o bem está afecto (sem relação Prisma: filtrar por businessLineId)
   notes        String?
   createdById  String?
   createdAt    DateTime  @default(now())
@@ -783,6 +787,7 @@ model Asset {
   deletedAt    DateTime?
 
   @@index([category])
+  @@index([businessLineId])
 }
 
 // ─── Catálogo / ficha técnica ──────────────────────────────────────
@@ -1707,6 +1712,7 @@ model Payable {
   payments       SupplierPayment[]
   investmentId   String? // entrada/prestação de um investimento
   investment     Investment?       @relation(fields: [investmentId], references: [id])
+  purchase       Purchase?
   createdAt      DateTime          @default(now())
   updatedAt      DateTime          @updatedAt
   createdById    String?

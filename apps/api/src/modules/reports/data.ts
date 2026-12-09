@@ -291,21 +291,22 @@ async function inventoryReport(): Promise<ReportData> {
 }
 
 /** Bens da empresa (património) em uso, por categoria, com o valor de aquisição (quantidade × valor unitário). Abatidos ficam de fora. */
-async function assetsReport(): Promise<ReportData> {
-  const assets = await prisma.asset.findMany({ where: { deletedAt: null, status: { not: 'WRITTEN_OFF' } }, orderBy: [{ category: 'asc' }, { number: 'asc' }] });
-  const rows = assets.map((a) => ({ number: a.number, name: a.name, category: a.category, serialNumber: a.serialNumber, location: a.location, responsible: a.responsible, acquiredAt: a.acquiredAt && a.acquiredAt.toISOString().slice(0, 10), status: ASSET_STATUS[a.status as keyof typeof ASSET_STATUS] ?? a.status, quantity: a.quantity, unitValue: a.value, value: a.quantity * a.value }));
+async function assetsReport(f: Filters): Promise<ReportData> {
+  const assets = await prisma.asset.findMany({ where: { deletedAt: null, status: { not: 'WRITTEN_OFF' }, ...(f.businessLineId && { businessLineId: f.businessLineId }) }, orderBy: [{ category: 'asc' }, { number: 'asc' }] });
+  const ln = new Map((await prisma.businessLine.findMany({ select: { id: true, name: true } })).map((l) => [l.id, l.name]));
+  const rows = assets.map((a) => ({ number: a.number, name: a.name, category: a.category, line: ln.get(a.businessLineId ?? '') ?? '-', serialNumber: a.serialNumber, location: a.location, responsible: a.responsible, acquiredAt: a.acquiredAt && a.acquiredAt.toISOString().slice(0, 10), status: ASSET_STATUS[a.status as keyof typeof ASSET_STATUS] ?? a.status, quantity: a.quantity, unitValue: a.value, value: a.quantity * a.value }));
   const total = sumBy(rows, (r) => r.value);
   const units = sumBy(rows, (r) => r.quantity);
   const cats = [...new Set(rows.map((r) => r.category))].map((name) => { const mine = rows.filter((r) => r.category === name); return { name, items: sumBy(mine, (r) => r.quantity), value: sumBy(mine, (r) => r.value) }; });
   return {
     title: 'Bens da empresa',
-    subtitle: `${units} bens (${rows.length} linhas) · valor de aquisição ${total.toLocaleString('pt-PT')} Kz`,
+    subtitle: `${f.businessLineId ? `${ln.get(f.businessLineId) ?? ''} · ` : ''}${units} bens (${rows.length} linhas) · valor de aquisição ${total.toLocaleString('pt-PT')} Kz`,
     sections: [
       { title: 'Por categoria', columns: [{ key: 'name', label: 'Categoria', type: 'text' }, { key: 'items', label: 'Unidades', type: 'num' }, { key: 'value', label: 'Valor', type: 'kz' }], rows: cats, totals: { items: units, value: total } },
       {
         title: 'Bens',
         columns: [
-          { key: 'number', label: 'N.º', type: 'text' }, { key: 'name', label: 'Bem', type: 'text' }, { key: 'category', label: 'Categoria', type: 'text' }, { key: 'serialNumber', label: 'N.º série / matrícula', type: 'text' },
+          { key: 'number', label: 'N.º', type: 'text' }, { key: 'name', label: 'Bem', type: 'text' }, { key: 'category', label: 'Categoria', type: 'text' }, { key: 'line', label: 'Linha', type: 'text' }, { key: 'serialNumber', label: 'N.º série / matrícula', type: 'text' },
           { key: 'location', label: 'Localização', type: 'text' }, { key: 'responsible', label: 'Responsável', type: 'text' }, { key: 'acquiredAt', label: 'Aquisição', type: 'date' }, { key: 'status', label: 'Estado', type: 'text' }, { key: 'quantity', label: 'Qtd', type: 'num' }, { key: 'unitValue', label: 'Valor unit.', type: 'kz' }, { key: 'value', label: 'Valor total', type: 'kz' },
         ],
         rows,

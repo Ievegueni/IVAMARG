@@ -1,9 +1,9 @@
-import { assetSchema, inventoryCountsSchema, listQuerySchema, manualMovementSchema, purchaseSchema, stockItemSchema, supplierSchema, warehouseSchema } from '@ivamarg/shared';
+import { assetSchema, hasPermission, inventoryCountsSchema, listQuerySchema, manualMovementSchema, purchaseReceiveSchema, purchaseSchema, stockItemSchema, supplierSchema, warehouseSchema } from '@ivamarg/shared';
 import type { Prisma } from '@prisma/client';
 import type { FastifyInstance } from 'fastify';
 import { z } from 'zod';
 import { audit, ctxOf } from '../../lib/audit';
-import { AppError, notFound } from '../../lib/errors';
+import { AppError, forbidden, notFound } from '../../lib/errors';
 import { pageArgs, pageResult } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { nextNumber } from '../../lib/sequence';
@@ -89,10 +89,11 @@ export async function stockRoutes(app: FastifyInstance) {
 
   // ── Bens da empresa ──
   app.get('/assets', view, async (req) => {
-    const q = listQuerySchema.extend({ category: z.string().optional(), status: z.string().optional() }).parse(req.query);
+    const q = listQuerySchema.extend({ category: z.string().optional(), status: z.string().optional(), businessLineId: z.string().optional() }).parse(req.query);
     const where: Prisma.AssetWhereInput = {
       deletedAt: null,
       ...(q.category && { category: q.category }),
+      ...(q.businessLineId && { businessLineId: q.businessLineId === 'none' ? null : q.businessLineId }),
       ...(q.status ? { status: q.status } : { status: { not: 'WRITTEN_OFF' } }),
       ...(q.search && { OR: ['name', 'number', 'serialNumber', 'location', 'responsible'].map((f) => ({ [f]: { contains: q.search, mode: 'insensitive' as const } })) }),
     };
@@ -171,7 +172,12 @@ export async function stockRoutes(app: FastifyInstance) {
   });
   app.post('/purchases', create, (req) => stock.createPurchase(ctxOf(req), purchaseSchema.parse(req.body)));
   app.put<Id>('/purchases/:id', edit, (req) => stock.updatePurchase(ctxOf(req), req.params.id, purchaseSchema.parse(req.body)));
-  app.post<Id>('/purchases/:id/receive', edit, (req) => stock.receivePurchase(ctxOf(req), req.params.id));
+  app.post<Id>('/purchases/:id/receive', edit, (req) => {
+    const r = purchaseReceiveSchema.parse(req.body ?? {});
+    // Pagar no acto lança uma despesa: exige a mesma permissão que pagar uma dívida no Financeiro.
+    if (r.paidNow && !hasPermission(req.currentUser!, 'finance.create')) throw forbidden();
+    return stock.receivePurchase(ctxOf(req), req.params.id, r);
+  });
   app.post<Id>('/purchases/:id/cancel', edit, async (req) => {
     const p = await prisma.purchase.findUnique({ where: { id: req.params.id } });
     if (!p) throw notFound('Compra');

@@ -54,7 +54,7 @@ export function ReportsPage() {
   const lines = useBusinessLines();
   const users = useUserOptions();
   const [params] = useSearchParams();
-  const [f, setF] = useState({ type: params.get('tipo') || 'production', from: monthStartDate(), to: localDate(), businessLineId: '', userId: '' });
+  const [f, setF] = useState({ type: params.get('tipo') || 'production', from: monthStartDate(), to: localDate(), businessLineId: params.get('linha') || '', userId: '' });
   const q = toQuery({ from: `${f.from}T00:00:00+01:00`, to: `${f.to}T23:59:59.999+01:00`, businessLineId: f.businessLineId, userId: f.userId });
   const data = useApi<Report>(`/reports/data/${f.type}${q}`);
   const kpis = useApi<Kpi[]>(`/reports/kpis${q}`);

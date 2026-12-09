@@ -1,4 +1,4 @@
-import { inventoryCountsSchema, manualMovementSchema, purchaseSchema, stockItemSchema, type ListQuery } from '@ivamarg/shared';
+import { inventoryCountsSchema, manualMovementSchema, purchaseReceiveSchema, purchaseSchema, stockItemSchema, type ListQuery } from '@ivamarg/shared';
 import type { Prisma } from '@prisma/client';
 import type { z } from 'zod';
 import { audit, type Ctx } from '../../lib/audit';
@@ -6,6 +6,7 @@ import { AppError, notFound } from '../../lib/errors';
 import { pageArgs, pageResult } from '../../lib/pagination';
 import { prisma } from '../../lib/prisma';
 import { nextNumber } from '../../lib/sequence';
+import { paySupplierTx } from '../finance/service';
 import { adjust, D, stockIn, stockOut, transfer } from './core';
 
 // ─── Artigos e saldos ───
@@ -80,6 +81,7 @@ export async function manualMovement(ctx: Ctx, d: z.output<typeof manualMovement
 
 const purchaseInclude = {
   supplier: { select: { id: true, name: true } },
+  payable: { select: { id: true, amount: true, paid: true, dueDate: true, reference: true, category: { select: { name: true } } } },
   lines: { include: { item: { select: { id: true, code: true, name: true, unit: true } } } },
 };
 
@@ -92,7 +94,7 @@ export async function createPurchase(ctx: Ctx, d: z.output<typeof purchaseSchema
   const { rows, total } = purchaseLines(d.lines);
   return prisma.$transaction(async (tx) => {
     const p = await tx.purchase.create({
-      data: { supplierId: d.supplierId, warehouseId: d.warehouseId, expectedAt: d.expectedAt, notes: d.notes, number: await nextNumber(tx, 'CMP'), total, createdById: ctx.userId, lines: { create: rows } },
+      data: { supplierId: d.supplierId, warehouseId: d.warehouseId, expectedAt: d.expectedAt, notes: d.notes, businessLineId: d.businessLineId, number: await nextNumber(tx, 'CMP'), total, createdById: ctx.userId, lines: { create: rows } },
       include: purchaseInclude,
     });
     await audit(ctx, { entity: 'Purchase', entityId: p.id, action: 'create', after: p }, tx);
@@ -109,7 +111,7 @@ export async function updatePurchase(ctx: Ctx, id: string, d: z.output<typeof pu
     await tx.purchaseLine.deleteMany({ where: { purchaseId: id } });
     const p = await tx.purchase.update({
       where: { id },
-      data: { supplierId: d.supplierId, warehouseId: d.warehouseId, expectedAt: d.expectedAt, notes: d.notes, total, lines: { create: rows } },
+      data: { supplierId: d.supplierId, warehouseId: d.warehouseId, expectedAt: d.expectedAt, notes: d.notes, businessLineId: d.businessLineId, total, lines: { create: rows } },
       include: purchaseInclude,
     });
     await audit(ctx, { entity: 'Purchase', entityId: id, action: 'update', before, after: p }, tx);
@@ -117,8 +119,26 @@ export async function updatePurchase(ctx: Ctx, id: string, d: z.output<typeof pu
   });
 }
 
-/** Recepção: entrada de stock de todas as linhas ao custo da compra (recalcula custo médio). */
-export async function receivePurchase(ctx: Ctx, id: string) {
+/** Categoria de despesa das compras: a escolhida, senão "Matéria-prima", senão "Outras despesas". */
+async function purchaseCategoryId(tx: Prisma.TransactionClient, wanted: string | null) {
+  if (wanted) {
+    const c = await tx.entryCategory.findFirst({ where: { id: wanted, type: 'EXPENSE' } });
+    if (!c) throw new AppError(400, 'INVALID_CATEGORY', 'Categoria de despesa inválida');
+    return c.id;
+  }
+  for (const name of ['Matéria-prima', 'Outras despesas']) {
+    const c = await tx.entryCategory.findFirst({ where: { type: 'EXPENSE', name: { equals: name, mode: 'insensitive' } } });
+    if (c) return c.id;
+  }
+  throw new AppError(400, 'NO_CATEGORY', 'Crie a categoria de despesa "Matéria-prima" no Backoffice');
+}
+
+/**
+ * Recepção: entrada de stock de todas as linhas ao custo da compra (recalcula custo médio)
+ * e dívida ao fornecedor pelo total (aparece em Financeiro → Fornecedores). Com paidNow regista
+ * logo o pagamento, que lança a despesa no Financeiro; sem ele, a despesa entra quando for paga.
+ */
+export async function receivePurchase(ctx: Ctx, id: string, r: z.output<typeof purchaseReceiveSchema> = {} as z.output<typeof purchaseReceiveSchema>) {
   return prisma.$transaction(async (tx) => {
     const [locked] = await tx.$queryRaw<{ status: string }[]>`SELECT status FROM "Purchase" WHERE id = ${id} FOR UPDATE`;
     if (!locked) throw notFound('Compra');
@@ -127,8 +147,23 @@ export async function receivePurchase(ctx: Ctx, id: string) {
     for (const l of p.lines) {
       await stockIn(tx, { itemId: l.itemId, warehouseId: p.warehouseId, quantity: l.quantity, unitCost: l.unitCost, sourceType: 'PURCHASE', sourceId: p.id, userId: ctx.userId });
     }
-    const after = await tx.purchase.update({ where: { id }, data: { status: 'RECEIVED', receivedAt: new Date() }, include: purchaseInclude });
-    await audit(ctx, { entity: 'Purchase', entityId: id, action: 'receive' }, tx);
+    const receivedAt = new Date();
+    let payableId: string | null = null;
+    if (p.total > 0) {
+      const items = p.lines.map((l) => l.item.name).join(', ');
+      const payable = await tx.payable.create({
+        data: {
+          supplierId: p.supplierId, categoryId: await purchaseCategoryId(tx, r.categoryId ?? null), amount: p.total,
+          description: `Compra ${p.number}: ${items}`.slice(0, 250), reference: r.reference ?? null,
+          date: receivedAt, dueDate: r.dueDate ?? null, businessLineId: p.businessLineId, createdById: ctx.userId,
+        },
+      });
+      payableId = payable.id;
+      await audit(ctx, { entity: 'Payable', entityId: payable.id, action: 'create', after: payable }, tx);
+      if (r.paidNow) await paySupplierTx(tx, ctx, payable.id, { amount: payable.amount, method: r.paidNow.method, paidAt: r.paidNow.paidAt, reference: r.paidNow.reference ?? r.reference ?? null });
+    }
+    const after = await tx.purchase.update({ where: { id }, data: { status: 'RECEIVED', receivedAt, payableId }, include: purchaseInclude });
+    await audit(ctx, { entity: 'Purchase', entityId: id, action: 'receive', after: { payableId, paidNow: !!r.paidNow } }, tx);
     return after;
   });
 }

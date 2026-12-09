@@ -226,6 +226,7 @@ export const assetSchema = z.object({
   quantity: z.coerce.number().int().min(1, 'Quantidade mínima: 1').default(1),
   value: z.coerce.number().int().min(0).default(0),
   status: z.enum(keys(ASSET_STATUS)).default('IN_USE'),
+  businessLineId: z.string().optional().nullable().transform((v) => v || null),
   notes: optText,
 });
 export const supplierSchema = z.object({
@@ -241,7 +242,15 @@ export const purchaseSchema = z.object({
   warehouseId: z.string().min(1, 'Armazém obrigatório'),
   expectedAt: optDate,
   notes: optText,
+  businessLineId: z.string().optional().nullable().transform((v) => v || null),
   lines: z.array(z.object({ itemId: z.string().min(1), quantity: qty3, unitCost: z.coerce.number().int('Custo em Kz inteiros').min(0) })).min(1, 'Pelo menos uma linha'),
+});
+/** Recepção da compra: cria a dívida ao fornecedor; paidNow regista logo o pagamento (e a despesa). */
+export const purchaseReceiveSchema = z.object({
+  categoryId: z.string().optional().nullable().transform((v) => v || null),
+  reference: optText, // n.º da factura do fornecedor
+  dueDate: optDate,
+  paidNow: z.object({ method: z.enum(keys(PAYMENT_METHODS)), paidAt: z.coerce.date(), reference: optText }).optional().nullable(),
 });
 export const inventoryCountsSchema = z.object({ lines: z.array(z.object({ itemId: z.string(), counted: z.coerce.number().min(0).nullable() })) });
 
