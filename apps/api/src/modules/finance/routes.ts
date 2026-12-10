@@ -154,9 +154,41 @@ export async function financeRoutes(app: FastifyInstance) {
 
   app.get('/categories', view, () => prisma.entryCategory.findMany({ orderBy: [{ type: 'asc' }, { name: 'asc' }] }));
   app.post('/categories', { preHandler: app.guard('backoffice.edit') }, async (req) => {
-    const c = await prisma.entryCategory.create({ data: z.object({ name: z.string().trim().min(2), type: z.enum(['INCOME', 'EXPENSE']) }).parse(req.body) });
+    const d = z.object({ name: z.string().trim().min(2), type: z.enum(['INCOME', 'EXPENSE']) }).parse(req.body);
+    // Recriar uma categoria desactivada volta a activá-la.
+    const c = await prisma.entryCategory.upsert({ where: { name_type: d }, create: d, update: { active: true } });
     await audit(ctxOf(req), { entity: 'EntryCategory', entityId: c.id, action: 'create', after: c });
     return c;
+  });
+  // Categorias que o sistema procura pelo nome (salários, vales, recebimentos, compras).
+  const systemCats = ['Salários', 'Adiantamentos a trabalhadores', 'Recebimentos de clientes', 'Matéria-prima', 'Outras despesas'];
+  const editableCat = async (id: string) => {
+    const c = await prisma.entryCategory.findUnique({ where: { id } });
+    if (!c) throw new AppError(404, 'NOT_FOUND', 'Categoria não encontrada');
+    if (systemCats.includes(c.name)) throw new AppError(409, 'SYSTEM_CATEGORY', `"${c.name}" é usada automaticamente pelo sistema e não pode ser alterada`);
+    return c;
+  };
+  app.patch<Id>('/categories/:id', { preHandler: app.guard('backoffice.edit') }, async (req) => {
+    const before = await editableCat(req.params.id);
+    const name = z.object({ name: z.string().trim().min(2) }).parse(req.body).name;
+    if (await prisma.entryCategory.findFirst({ where: { name, type: before.type, NOT: { id: before.id } } })) throw new AppError(409, 'DUPLICATE', 'Já existe uma categoria com esse nome');
+    const c = await prisma.entryCategory.update({ where: { id: before.id }, data: { name } });
+    await audit(ctxOf(req), { entity: 'EntryCategory', entityId: c.id, action: 'update', before, after: c });
+    return c;
+  });
+  /** Sem movimentos: apaga. Com movimentos: desactiva (o histórico mantém a categoria). */
+  app.delete<Id>('/categories/:id', { preHandler: app.guard('backoffice.edit') }, async (req) => {
+    const c = await editableCat(req.params.id);
+    const used = (await Promise.all([
+      prisma.financialEntry.count({ where: { categoryId: c.id } }),
+      prisma.payable.count({ where: { categoryId: c.id } }),
+      prisma.investment.count({ where: { categoryId: c.id } }),
+      prisma.budgetLine.count({ where: { type: c.type, refId: c.id } }),
+    ])).some((n) => n > 0);
+    if (used) await prisma.entryCategory.update({ where: { id: c.id }, data: { active: false } });
+    else await prisma.entryCategory.delete({ where: { id: c.id } });
+    await audit(ctxOf(req), { entity: 'EntryCategory', entityId: c.id, action: used ? 'deactivate' : 'delete', before: c });
+    return { deleted: !used };
   });
 
   // ── Comissões ──

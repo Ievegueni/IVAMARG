@@ -465,6 +465,7 @@ model OrderLine {
   color          String?
   colors         Json? // boneco: { garment, parts: { body: "#1e3a8a", ... } }
   details        String?
+  clientSupplied Boolean               @default(false) // peça trazida pelo cliente (ex.: só bordar): sem consumo de material
   stageIds       String[]              @default([]) // percurso de etapas desta linha (vazio = percurso padrão)
   quantity       Int
   unitPrice      Int

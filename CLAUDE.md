@@ -205,6 +205,7 @@ Configurável sem código:
 - PIN do operador guardado como HMAC (único). Token de operador (`kind: 'op'`, 12h) só acede a `/api/floor`; o ecrã termina a sessão após 3 min sem uso.
 - Fotos de modelos e logótipo guardados como data URL (≤ 500 KB) até haver Cloudinary — migrar no S3.
 - Linha de encomenda com **cor** e **detalhe** (texto livre); fecham com as restantes linhas quando há OP.
+- **Peça do cliente** (`OrderLine.clientSupplied`): o cliente traz a peça (ex.: só bordar) — a linha não gera necessidades nem reserva de material; aparece na OP e no PDF. Marcar tira a etapa "Compra ao fornecedor" do percurso.
 - OP imprimível em PDF (`/production/orders/:id/pdf`, sem custos): artigos (cor/detalhe/grelha), materiais, lotes × etapas (concluídas ou em branco para registo manual) e assinaturas, cada uma com data.
 - **Boneco**: `OrderLine.colors` = `{ garment, parts: { parte: "#rrggbb" } }`; figuras (camisa, bata, calça) em `packages/shared/src/garments.ts`, desenhadas no browser (SVG) e no PDF da OP (mesmos paths).
 - Linha da encomenda mostra as fotos do modelo escolhido.
@@ -295,6 +296,7 @@ Repositório central de documentos da empresa e dos processos.
 
 **Implementação (S5)**
 - `Receivable` nasce com a factura emitida (ou manual). Estado (aberto/parcial/pago/atraso) é derivado de `paid` e `dueDate`. Cada pagamento gera receita automática (categoria "Recebimentos de clientes"); anular repõe saldo e remove a receita.
+- **Categorias financeiras** (backoffice): editar nome e eliminar; com movimentos/dívidas/investimentos/previsão fica só desactivada (some das listas, histórico mantém-se; recriar o nome reactiva). Protegidas (o sistema procura-as pelo nome): Salários, Adiantamentos a trabalhadores, Recebimentos de clientes, Matéria-prima, Outras despesas.
 - **Aprovação de despesas**: despesas manuais ficam `PENDING` (excepto abaixo de `finance.expenseAutoApprove` ou lançadas por quem tem `finance.approve`); só `APPROVED` conta nos totais, relatórios e custo real das obras. Despesas automáticas (salários, fornecedores, vales) nascem aprovadas.
 - Comissões: comercial = responsável da proposta (ou do cliente). Regra mais específica por linha da factura: produto > comercial > linha > geral. FIXO com produto = por unidade; sem produto = por documento. Base "recebido" proporcional ao pago. Recalcular o período apaga só as `CALCULATED`.
 - Relatórios no ecrã (JSON) e exportação PDF/Excel pela fila `reports`; "os seus" (CLAUDE.md §7) aplicado no servidor.

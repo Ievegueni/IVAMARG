@@ -91,7 +91,7 @@ function Kpis() {
 
 function Cats() {
   const { can } = useAuth();
-  const cats = useApi<{ id: string; name: string; type: string }[]>('/finance/categories');
+  const cats = useApi<{ id: string; name: string; type: string; active: boolean }[]>('/finance/categories');
   const { error, act } = useAction(cats.reload);
   const [f, setF] = useState({ name: '', type: 'EXPENSE' });
   return (
@@ -104,8 +104,21 @@ function Cats() {
           <Button type="submit">Adicionar</Button>
         </form>
       )}
-      <Table head={['Tipo', 'Categoria']}>
-        {cats.data?.map((c) => <tr key={c.id}><Td>{c.type === 'INCOME' ? 'Receita' : 'Despesa'}</Td><Td>{c.name}</Td></tr>)}
+      <Table head={['Tipo', 'Categoria', '']}>
+        {cats.data?.map((c) => (
+          <tr key={c.id}>
+            <Td>{c.type === 'INCOME' ? 'Receita' : 'Despesa'}</Td>
+            <Td>{c.name} {!c.active && <Badge>Desactivada</Badge>}</Td>
+            <Td className="whitespace-nowrap text-right">
+              {can('backoffice.edit') && c.active && (
+                <>
+                  <Button variant="secondary" onClick={() => { const name = prompt('Novo nome da categoria', c.name)?.trim(); if (name && name !== c.name) act(`/finance/categories/${c.id}`, 'PATCH', { name }); }}>Editar</Button>{' '}
+                  <Button variant="danger" onClick={() => confirm(`Eliminar a categoria "${c.name}"? Se já tiver movimentos, fica desactivada (o histórico mantém-se).`) && act(`/finance/categories/${c.id}`, 'DELETE')}>Eliminar</Button>
+                </>
+              )}
+            </Td>
+          </tr>
+        ))}
       </Table>
     </Card>
   );

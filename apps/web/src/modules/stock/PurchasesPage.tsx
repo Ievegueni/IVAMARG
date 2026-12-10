@@ -173,14 +173,14 @@ export function PurchaseDetailPage() {
   );
 }
 
-type Category = { id: string; name: string; type: 'INCOME' | 'EXPENSE' };
+type Category = { id: string; name: string; type: 'INCOME' | 'EXPENSE'; active: boolean };
 
 /** Recepção: entrada em stock + dívida ao fornecedor; opcionalmente já paga (lança a despesa). */
 function ReceiveModal({ purchase: p, onClose, onDone }: { purchase: Purchase; onClose: () => void; onDone: (paid: boolean) => void }) {
   const { can } = useAuth();
   const canPay = can('finance.create');
   const cats = useApi<Category[]>(can('finance.view') ? '/finance/categories' : null);
-  const expense = cats.data?.filter((c) => c.type === 'EXPENSE') ?? [];
+  const expense = cats.data?.filter((c) => c.type === 'EXPENSE' && c.active) ?? [];
   const [f, setF] = useState({ categoryId: '', reference: '', dueDate: '', pay: 'later' as 'later' | 'now', method: 'TRANSFER', paidAt: localDate(), payRef: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);

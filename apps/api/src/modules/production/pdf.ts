@@ -79,7 +79,7 @@ export async function productionOrderPdf(po: PO): Promise<Buffer> {
     po.items.map((i) => [
       `${i.productModel.reference} - ${i.productModel.name}`,
       i.orderLine.color ?? '-',
-      i.orderLine.details ?? '-',
+      [i.orderLine.clientSupplied && 'Peça do cliente', i.orderLine.details].filter(Boolean).join(' · ') || '-',
       Object.entries(i.sizeGrid as Record<string, number>).map(([s, q]) => `${s}: ${q}`).join('  ') || '-',
       String(i.quantity),
     ]),

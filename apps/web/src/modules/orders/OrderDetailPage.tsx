@@ -8,13 +8,13 @@ import { ModelSelect, modelOpt, type Opt } from '../../components/SearchSelect';
 import { Alert, Badge, Button, Card, Field, Input, PageHeader, Select, Textarea } from '../../components/ui';
 import { api } from '../../lib/api';
 import { errMsg, toDateInput } from '../../lib/format';
-import { useAppSettings } from '../../lib/options';
+import { useAppSettings, useStages } from '../../lib/options';
 import { useApi } from '../../lib/useApi';
 import { DocumentsPanel } from '../documents/DocumentsPage';
 import { RoutePicker } from '../production/StageForms';
 import { IssueInvoiceButton } from '../invoices/InvoicesPage';
 
-type Line = { description: string; model: Opt | null; sizeGrid: Record<string, number>; color: string; colors: GarmentColors | null; details: string; stageIds: string[]; quantity: number; unitPrice: number };
+type Line = { description: string; model: Opt | null; sizeGrid: Record<string, number>; color: string; colors: GarmentColors | null; details: string; clientSupplied: boolean; stageIds: string[]; quantity: number; unitPrice: number };
 type Order = {
   id: string;
   number: string;
@@ -27,7 +27,7 @@ type Order = {
   total: number;
   client: { id: string; name: string };
   proposal: { id: string; number: string } | null;
-  lines: { description: string; sizeGrid: Record<string, number>; color: string | null; colors: GarmentColors | null; details: string | null; stageIds: string[]; quantity: number; unitPrice: number; productModel: { id: string; reference: string; name: string } | null }[];
+  lines: { description: string; sizeGrid: Record<string, number>; color: string | null; colors: GarmentColors | null; details: string | null; clientSupplied: boolean; stageIds: string[]; quantity: number; unitPrice: number; productModel: { id: string; reference: string; name: string } | null }[];
   productionOrders: { id: string; number: string; status: keyof typeof PO_STATUS }[];
 };
 type Margin = { sale: number; cost: number; value: number; pct: number; belowMin: boolean; minPct: number; pieces: number };
@@ -43,7 +43,9 @@ export function OrderDetailPage() {
   const sizes = useAppSettings().data?.orderSizes ?? [];
   const [client, setClient] = useState<{ id: string; name: string } | null>(null);
   const [f, setF] = useState({ status: 'DRAFT', priority: 'NORMAL', deadline: '', personalizationName: '', personalizationNotes: '', notes: '' });
-  const [lines, setLines] = useState<Line[]>([{ description: '', model: null, sizeGrid: {}, color: '', colors: null, details: '', stageIds: [], quantity: 0, unitPrice: 0 }]);
+  // Peça do cliente não é comprada: tira a etapa "Compra ao fornecedor" do percurso.
+  const purchaseStageId = useStages().data?.find((s) => s.name === 'Compra ao fornecedor')?.id;
+  const [lines, setLines] = useState<Line[]>([{ description: '', model: null, sizeGrid: {}, color: '', colors: null, details: '', clientSupplied: false, stageIds: [], quantity: 0, unitPrice: 0 }]);
   const margin = useApi<Margin>(id && can('production.view') ? `/production/order-margin/${id}` : null);
   const [msg, setMsg] = useState<{ tone: 'error' | 'success'; text: string }>();
   const o = res.data;
@@ -52,7 +54,7 @@ export function OrderDetailPage() {
     if (!o) return;
     setClient(o.client);
     setF({ status: o.status, priority: o.priority, deadline: toDateInput(o.deadline), personalizationName: o.personalizationName ?? '', personalizationNotes: o.personalizationNotes ?? '', notes: o.notes ?? '' });
-    setLines(o.lines.map((l) => ({ description: l.description, model: l.productModel ? modelOpt(l.productModel) : null, sizeGrid: l.sizeGrid, color: l.color ?? '', colors: l.colors, details: l.details ?? '', stageIds: l.stageIds, quantity: l.quantity, unitPrice: l.unitPrice })));
+    setLines(o.lines.map((l) => ({ description: l.description, model: l.productModel ? modelOpt(l.productModel) : null, sizeGrid: l.sizeGrid, color: l.color ?? '', colors: l.colors, details: l.details ?? '', clientSupplied: l.clientSupplied, stageIds: l.stageIds, quantity: l.quantity, unitPrice: l.unitPrice })));
   }, [o]);
 
   if (res.error) return <Alert>{res.error}</Alert>;
@@ -149,6 +151,7 @@ export function OrderDetailPage() {
                   <Field label="Cor"><Input disabled={linesLocked || !editable} value={l.color} onChange={(e) => setLine(i, { color: e.target.value })} placeholder="ex.: Azul-marinho" /></Field>
                   <Field label="Detalhe"><Input disabled={linesLocked || !editable} value={l.details} onChange={(e) => setLine(i, { details: e.target.value })} placeholder="ex.: manga curta, bordado no peito, botões brancos" /></Field>
                 </div>
+                <label className="mt-3 flex items-center gap-2 text-sm"><input type="checkbox" disabled={linesLocked || !editable} checked={l.clientSupplied} onChange={(e) => setLine(i, { clientSupplied: e.target.checked, ...(e.target.checked && { stageIds: l.stageIds.filter((id) => id !== purchaseStageId) }) })} /> Peça do cliente <span className="text-xs text-slate-500">(o cliente traz a peça, ex.: só bordar; não gasta material)</span></label>
                 <div className="mt-3"><Field label="Etapas de produção (desmarque as que esta peça não faz; ex.: comprada fora, sem bordado)"><RoutePicker value={l.stageIds} disabled={linesLocked || !editable} onChange={(stageIds) => setLine(i, { stageIds })} /></Field></div>
                 <div className="mt-3"><GarmentEditor value={l.colors} disabled={linesLocked || !editable} onChange={(colors) => setLine(i, { colors })} /></div>
                 <div className="mt-3 flex flex-wrap items-end gap-2">
@@ -174,7 +177,7 @@ export function OrderDetailPage() {
             ))}
           </div>
           <div className="mt-4 flex items-center justify-between">
-            {!linesLocked && editable ? <Button type="button" variant="secondary" onClick={() => setLines([...lines, { description: '', model: null, sizeGrid: {}, color: '', colors: null, details: '', stageIds: [], quantity: 0, unitPrice: 0 }])}>+ Linha</Button> : <span />}
+            {!linesLocked && editable ? <Button type="button" variant="secondary" onClick={() => setLines([...lines, { description: '', model: null, sizeGrid: {}, color: '', colors: null, details: '', clientSupplied: false, stageIds: [], quantity: 0, unitPrice: 0 }])}>+ Linha</Button> : <span />}
             <div className="text-right"><span className="mr-3 text-sm text-slate-500">Total</span><span className="text-lg font-semibold">{formatKz(total)}</span></div>
           </div>
         </Card>

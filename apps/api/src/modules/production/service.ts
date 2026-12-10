@@ -90,9 +90,10 @@ export async function listPOs(u: PublicUser, q: ListQuery & { status?: string; o
 }
 
 /** Necessidades teóricas da OP (BOM actual) vs disponível no armazém. */
-async function needs(po: { warehouseId: string; items: { productModelId: string; sizeGrid: unknown }[] }) {
-  const bom = await prisma.bomLine.findMany({ where: { productModelId: { in: po.items.map((i) => i.productModelId) } } });
-  const req = computeRequirements(po.items.map((i) => ({ productModelId: i.productModelId, sizeGrid: i.sizeGrid as Record<string, number> })), bom);
+async function needs(po: { warehouseId: string; items: { productModelId: string; sizeGrid: unknown; orderLine: { clientSupplied: boolean } }[] }) {
+  const own = po.items.filter((i) => !i.orderLine.clientSupplied); // peça do cliente não consome material
+  const bom = await prisma.bomLine.findMany({ where: { productModelId: { in: own.map((i) => i.productModelId) } } });
+  const req = computeRequirements(own.map((i) => ({ productModelId: i.productModelId, sizeGrid: i.sizeGrid as Record<string, number> })), bom);
   const items = await prisma.stockItem.findMany({ where: { id: { in: [...req.keys()] } }, include: { levels: { where: { warehouseId: po.warehouseId } } } });
   return items.map((i) => {
     const required = req.get(i.id)!;
@@ -107,7 +108,7 @@ export async function getPO(id: string) {
     where: { id },
     include: {
       order: { select: { id: true, number: true, deadline: true, priority: true, total: true, personalizationName: true, personalizationNotes: true, notes: true, client: { select: { id: true, name: true } } } },
-      items: { include: { productModel: { select: { id: true, reference: true, name: true } }, orderLine: { select: { description: true, unitPrice: true, color: true, colors: true, details: true } } } },
+      items: { include: { productModel: { select: { id: true, reference: true, name: true } }, orderLine: { select: { description: true, unitPrice: true, color: true, colors: true, details: true, clientSupplied: true } } } },
       requirements: { include: { item: { select: { code: true, name: true, unit: true } } } },
       lots: {
         orderBy: { number: 'asc' },
@@ -156,7 +157,7 @@ export async function getPO(id: string) {
 // ─── Libertação: reserva de material e lotes ───
 
 export async function releasePO(ctx: Ctx, id: string, force: boolean) {
-  const po = await prisma.productionOrder.findUnique({ where: { id }, include: { items: { include: { orderLine: { select: { stageIds: true } } } }, order: { select: { number: true, clientId: true, status: true } } } });
+  const po = await prisma.productionOrder.findUnique({ where: { id }, include: { items: { include: { orderLine: { select: { stageIds: true, clientSupplied: true } } } }, order: { select: { number: true, clientId: true, status: true } } } });
   if (!po) throw notFound('Ordem de produção');
   if (po.status !== 'DRAFT') throw new AppError(409, 'INVALID_STATUS', 'Só OPs em rascunho podem ser libertadas');
   const reqs = await needs(po);

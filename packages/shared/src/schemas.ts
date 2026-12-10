@@ -163,6 +163,7 @@ export const orderLineSchema = z.object({
   // Boneco: cor por parte da peça (figura de GARMENTS).
   colors: z.object({ garment: z.enum(['SHIRT', 'COAT', 'TROUSERS']), parts: z.record(z.string().max(30), z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Cor inválida')) }).optional().nullable(),
   details: optText,
+  clientSupplied: z.boolean().default(false), // peça do cliente: não consome material da BOM
   stageIds: z.array(z.string()).default([]), // percurso de etapas (vazio = padrão)
   quantity: z.coerce.number().int().min(0).optional(), // se a grelha estiver vazia
   unitPrice: z.coerce.number().int().min(0),

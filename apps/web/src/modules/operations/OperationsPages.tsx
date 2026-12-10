@@ -220,7 +220,7 @@ function BoreholeResult({ op, editable, onSaved }: { op: Op; editable: boolean; 
 }
 
 function ExpenseForm({ entity, entityId, onSaved }: { entity: string; entityId: string; onSaved: () => void }) {
-  const cats = useApi<{ id: string; name: string; type: string }[]>('/finance/categories');
+  const cats = useApi<{ id: string; name: string; type: string; active: boolean }[]>('/finance/categories');
   const [f, setF] = useState({ categoryId: '', amount: '', description: '', date: new Date().toLocaleDateString('en-CA') });
   const [error, setError] = useState('');
   return (
@@ -235,7 +235,7 @@ function ExpenseForm({ entity, entityId, onSaved }: { entity: string; entityId: 
         setError(errMsg(err));
       }
     }}>
-      <Select required value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}><option value="">Categoria</option>{cats.data?.filter((c) => c.type === 'EXPENSE').map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
+      <Select required value={f.categoryId} onChange={(e) => setF({ ...f, categoryId: e.target.value })}><option value="">Categoria</option>{cats.data?.filter((c) => c.type === 'EXPENSE' && c.active).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>
       <Input required placeholder="Descrição" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} />
       <Input type="number" min={1} required placeholder="Kz" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
       <Input type="date" required value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} />

@@ -21,7 +21,7 @@ type Lot = { id: string; number: string; size: string | null; quantity: number; 
 type PO = {
   id: string; number: string; status: keyof typeof PO_STATUS; quantity: number; releasedAt: string | null; completedAt: string | null;
   order: { id: string; number: string; deadline: string | null; total: number; client: { id: string; name: string } };
-  items: { id: string; quantity: number; sizeGrid: Record<string, number>; productModel: { reference: string; name: string }; orderLine: { color: string | null; colors: GarmentColors | null; details: string | null } }[];
+  items: { id: string; quantity: number; sizeGrid: Record<string, number>; productModel: { reference: string; name: string }; orderLine: { color: string | null; colors: GarmentColors | null; details: string | null; clientSupplied: boolean } }[];
   stages: StageInfo[];
   lots: Lot[];
   shortages: { itemId: string; code: string; name: string; unit: string; required: number; available: number; shortage: number }[];
@@ -88,7 +88,7 @@ export function ProductionOrderPage() {
           <div key={i.id} className="flex items-start gap-3 sm:col-span-2 lg:col-span-5 text-slate-600">
             {i.orderLine.colors && <GarmentFigure colors={i.orderLine.colors} width={60} />}
             <div>
-              <b>{i.productModel.reference}</b> {i.productModel.name}{i.orderLine.color && ` · ${i.orderLine.color}`}: {Object.entries(i.sizeGrid).map(([s, q]) => `${s}×${q}`).join(', ')}
+              <b>{i.productModel.reference}</b> {i.productModel.name}{i.orderLine.color && ` · ${i.orderLine.color}`}{i.orderLine.clientSupplied && ' · peça do cliente'}: {Object.entries(i.sizeGrid).map(([s, q]) => `${s}×${q}`).join(', ')}
               {i.orderLine.details && <div className="text-xs text-slate-500">{i.orderLine.details}</div>}
             </div>
           </div>

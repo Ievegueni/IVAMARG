@@ -253,3 +253,21 @@ describe('despesas fixas, investimentos e previsão anual', () => {
     expect(r.sections[0].rows.find((x: { planned: number }) => x.planned === 100_000)).toMatchObject({ actual: 60_000, pct: 60 });
   });
 });
+
+describe('categorias financeiras', () => {
+  it('editar; eliminar apaga se não usada, desactiva se usada; categorias do sistema protegidas', async () => {
+    const c = (await admin.call('POST', '/finance/categories', { name: `Cat ${run}`, type: 'EXPENSE' })).body;
+    expect((await admin.call('PATCH', `/finance/categories/${c.id}`, { name: `Cat2 ${run}` })).body.name).toBe(`Cat2 ${run}`);
+    expect((await admin.call('DELETE', `/finance/categories/${c.id}`)).body.deleted).toBe(true);
+
+    const u = (await admin.call('POST', '/finance/categories', { name: `Usada ${run}`, type: 'EXPENSE' })).body;
+    expect((await admin.call('POST', '/finance/entries', { type: 'EXPENSE', categoryId: u.id, amount: 1000, date: '2026-01-05', description: 'Teste' })).status).toBe(200);
+    expect((await admin.call('DELETE', `/finance/categories/${u.id}`)).body.deleted).toBe(false);
+    expect((await prisma.entryCategory.findUniqueOrThrow({ where: { id: u.id } })).active).toBe(false);
+    expect((await admin.call('POST', '/finance/categories', { name: `Usada ${run}`, type: 'EXPENSE' })).body.active).toBe(true);
+
+    const sal = await prisma.entryCategory.upsert({ where: { name_type: { name: 'Salários', type: 'EXPENSE' } }, create: { name: 'Salários', type: 'EXPENSE' }, update: {} });
+    expect((await admin.call('DELETE', `/finance/categories/${sal.id}`)).body.error.code).toBe('SYSTEM_CATEGORY');
+    expect((await fin.call('PATCH', `/finance/categories/${u.id}`, { name: 'x y' })).status).toBe(403);
+  });
+});

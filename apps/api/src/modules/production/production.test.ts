@@ -165,6 +165,15 @@ describe('produção ponta a ponta', () => {
     expect((await prod.call('POST', '/stock/movements', { type: 'OUT', itemId: tecido.id, warehouseId: wh, quantity: 1 })).body.error.code).toBe('INSUFFICIENT_STOCK');
   });
 
+  it('peça do cliente não gera necessidades de material', async () => {
+    const client = (await admin.call('POST', '/clients', { name: `Cliente peça ${run}` })).body;
+    const order = await admin.call('POST', '/orders', { clientId: client.id, lines: [{ description: 'Só bordar', productModelId: modelId, sizeGrid: { M: 5 }, clientSupplied: true, unitPrice: 1000 }] });
+    const created = await prod.call('POST', '/production/orders', { orderId: order.body.id });
+    const po = (await prod.call('GET', `/production/orders/${created.body[0].id}`)).body;
+    expect(po.items[0].orderLine.clientSupplied).toBe(true);
+    expect(po.shortages).toEqual([]);
+  });
+
   it('saída de material consome primeiro a reserva; consumo real e desvio', async () => {
     const r = await prod.call('POST', `/production/orders/${poId}/issue`, { lines: [{ itemId: tecido.id, quantity: 20 }, { itemId: botao.id, quantity: 60 }] });
     expect(r.status).toBe(200);
