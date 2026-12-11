@@ -365,6 +365,36 @@ export async function finishStage(
   return { log: res.log, lotComplete: res.lotComplete };
 }
 
+/**
+ * Anular um registo de etapa (engano). `reopen` (só concluídos): volta a "em curso", com quantidades, custos e
+ * defeitos limpos; senão o registo sai. Recusa se as peças já seguiram para uma etapa seguinte. Histórico fica na auditoria.
+ */
+export async function undoStage(actor: Actor, logId: string, reason: string, reopen: boolean) {
+  return prisma.$transaction(async (tx) => {
+    const log0 = await tx.stageLog.findUnique({ where: { id: logId } });
+    if (!log0) throw notFound('Registo');
+    const lot = await lockLot(tx, log0.lotId);
+    if (lot.productionOrder.status !== 'RELEASED') throw new AppError(409, 'LOT_CLOSED', 'OP concluída ou cancelada: não é possível anular');
+    const log = lot.logs.find((l) => l.id === logId)!;
+    const stages = routeOf(await activeStages(tx), lot.stageIds);
+    const reopened = { ...log, qtyDone: 0, qtyRejected: 0, qtyRework: 0, reworkStageId: null, finishedAt: null };
+    reopen = reopen && !!log.finishedAt;
+    const logs = reopen ? lot.logs.map((l) => (l.id === logId ? reopened : l)) : lot.logs.filter((l) => l.id !== logId);
+    const flow = lotFlow(lot.quantity, stages, logs);
+    const blocked = stages.find((s) => flow.flow.get(s.id)!.available < 0);
+    if (blocked) throw new AppError(409, 'UNDO_BLOCKED', `As peças já seguiram para ${blocked.name}: anule primeiro os registos dessa etapa`);
+    if (reopen) {
+      await tx.inspectionDefect.deleteMany({ where: { stageLogId: logId } });
+      await tx.stageLog.update({ where: { id: logId }, data: { qtyDone: 0, qtyRejected: 0, qtyRework: 0, reworkStageId: null, cost: 0, labourCost: 0, finishedAt: null } });
+    } else {
+      await tx.stageLog.delete({ where: { id: logId } });
+    }
+    if (lot.status === 'COMPLETED' && !flow.complete) await tx.lot.update({ where: { id: lot.id }, data: { status: 'OPEN' } });
+    await audit(actor, { entity: 'StageLog', entityId: logId, action: reopen ? 'undo_reopen' : 'undo_remove', before: log, after: { reason } }, tx);
+    return { ok: true };
+  });
+}
+
 /** Registo rápido (escritório): várias etapas do percurso já feitas, de uma vez, pela ordem. */
 export async function quickRegister(actor: Actor, lotId: string, d: { quantity: number; steps: { stageId: string; operatorId?: string | null; supplierId?: string | null; cost: number }[] }) {
   return prisma.$transaction(async (tx) => {

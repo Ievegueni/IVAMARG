@@ -212,7 +212,8 @@ Configurável sem código:
 - Logótipo (`company.logo`) em todos os PDFs (`apps/api/src/lib/pdf.ts`).
 - **Percurso de etapas**: `ProductModel.stageIds` (sugestão) → `OrderLine.stageIds` (ajustável só nessa encomenda) → gravado em `Lot.stageIds` ao libertar. Vazio = etapas com `isDefault`. Etapa fora do padrão (seed: "Compra ao fornecedor", externa) só entra quando escolhida: peça comprada pronta = só essa etapa; comprada e bordada = compra + bordado + qualidade + embalagem. `routeOf` em `calc.ts`.
 - **Conclusão parcial**: concluídas + rejeitadas (+ retrabalho) < iniciadas exige motivo; o resto fica num novo registo em curso (`notes: "Pendente: …"`, mesmo operador e início) e notifica quem tem `stock.edit`. Não conta como refugo.
-- **Registo rápido** (escritório, `POST /production/lots/:id/quick`): várias etapas do percurso iniciadas e concluídas de uma vez, pela ordem, numa transacção.
+- **Registo rápido** (escritório, `POST /production/lots/:id/quick`, no ecrã "Marcar etapas já concluídas"): várias etapas do percurso iniciadas e concluídas de uma vez, pela ordem, numa transacção. Pré-marca da 1.ª etapa disponível até ao fim e pede confirmação com o resumo (houve quem o usasse para "planear" operadores).
+- **Anular registo** (`POST /production/logs/:id/undo`, `production.approve`, motivo obrigatório, OP libertada): *remover* (o registo sai) ou *reabrir* um concluído (volta a em curso, sem quantidades/custos/defeitos). Recusado se as peças já seguiram para a etapa seguinte (anular de trás para a frente); lote concluído reabre. Antes/depois na auditoria.
 - **Visão do gestor** no chão de fábrica: operador com `supervisor` (PIN) ou utilizador com `production.view`; peças por etapa, quem está a trabalhar em quê (parado > `production.stalledHours`), OPs e atrasos; actualiza a cada 30 s.
 
 **Ecrã de chão de fábrica** (mobile-first)
@@ -338,6 +339,8 @@ Relatórios: vendas, clientes, produção, stock, desempenho, financeiro. Filtro
 - In-app (sino + contador), email; WhatsApp/SMS quando activos.
 - Preferências por utilizador.
 - Alertas: tarefa a vencer, OP em risco de atraso, material insuficiente, defeito acima do limite, etapa parada > X horas, consumo acima do teórico, stock mínimo, documento a expirar, pagamento em atraso, proposta para aprovar.
+- **Avisos de registo novo** (só sino, sem email): `audit(…, action: 'create')` gera notificação para quem tem a permissão do mapa `NEW_RECORD` (`apps/api/src/lib/audit.ts`), excepto quem lançou — compras, encomendas, OPs, despesas/receitas, dívidas, investimentos, clientes, contratos, férias, vales, etc.
+- **Contadores no menu e nos separadores**: notificações por ler agrupadas pelo `link` (item do menu de caminho mais longo; `?tab=` = separador do Financeiro). Abrir a página do link ou a lista do item marca-as como lidas (`apps/web/src/lib/notifications.ts`, `useMarkSeen` no `Layout`).
 
 ### 5.17 Recursos humanos (controle de pessoal)
 - **Trabalhadores** (`Employee`): identificação (BI, NIF, n.º INSS), função, departamento, contrato, remuneração (base + subsídios), IBAN, dias de férias/ano, ligação opcional a um `Operator` da fábrica.

@@ -309,6 +309,19 @@ describe('produção ponta a ponta', () => {
     expect(rest).toMatchObject({ qtyIn: 1, notes: 'Pendente: falta fecho e botão' });
     expect(await prisma.notification.count({ where: { title: { contains: `Lote ${lot.number}: 1 peça(s) pendentes` } } })).toBeGreaterThan(0);
     expect((await prod.call('POST', `/production/logs/${rest.id}/finish`, { qtyDone: 1 })).body.lotComplete).toBe(true);
+
+    // Anular (engano no registo rápido): bordado não, as peças já seguiram para a qualidade
+    const logs = (await prod.call('GET', `/production/orders/${id}`)).body.lots[0].logs as { id: string; stageId: string; finishedAt: string | null }[];
+    const of = (stageId: string) => logs.filter((l) => l.stageId === stageId);
+    expect((await prod.call('POST', `/production/logs/${of(route[0])[0].id}/undo`, { reason: 'engano' })).body.error.code).toBe('UNDO_BLOCKED');
+    expect((await prod.call('POST', `/production/logs/${of(route[2])[0].id}/undo`, { reason: '' })).status).toBe(400);
+    // Caso do lote L07: remover embalagem e qualidade (de trás para a frente), reabrir o bordado → em curso
+    for (const l of [...of(route[2]), ...of(route[1])]) expect((await prod.call('POST', `/production/logs/${l.id}/undo`, { reason: 'engano no registo rápido' })).status).toBe(200);
+    expect((await prod.call('POST', `/production/logs/${of(route[0])[0].id}/undo`, { reason: 'ainda no bordado', reopen: true })).status).toBe(200);
+    const reopened = (await prod.call('GET', `/production/orders/${id}`)).body.lots[0];
+    expect(reopened.status).toBe('OPEN');
+    expect(reopened.logs).toMatchObject([{ stageId: route[0], qtyIn: 2, qtyDone: 0, finishedAt: null, labourCost: 0 }]);
+    expect(reopened.flow.map((f: { inProgress: number }) => f.inProgress)).toEqual([2, 0, 0]);
   });
 
   it('etiquetas PDF com QR', async () => {

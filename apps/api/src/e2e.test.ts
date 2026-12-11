@@ -61,7 +61,7 @@ describe('fluxo completo: comercial → produção → factura → pagamento →
     // Chão de fábrica (escritório em nome do operador): todas as etapas de todos os lotes
     const op = (await as.Administrador.call('POST', '/production/config/operators', { name: 'Op E2E', code: `E2E-${run}`.toUpperCase(), payModel: 'PIECE' })).body;
     for (const lot of released.lots) {
-      for (const st of released.stages) {
+      for (const st of released.stages.filter((s: { id: string }) => lot.stageIds.includes(s.id))) {
         const log = await prod.call('POST', '/production/logs', { lotId: lot.id, stageId: st.id, quantity: lot.quantity, operatorId: op.id });
         expect(log.status, JSON.stringify(log.body) + st.name).toBe(200);
         expect((await prod.call('POST', `/production/logs/${log.body.id}/finish`, { qtyDone: lot.quantity })).status).toBe(200);

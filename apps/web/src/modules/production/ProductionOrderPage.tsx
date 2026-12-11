@@ -4,7 +4,7 @@ import { Link, useParams } from 'react-router-dom';
 import { GarmentFigure } from '../../components/GarmentFigure';
 import { useAuth } from '../../app/auth';
 import { SupplierSelect, type Opt } from '../../components/SearchSelect';
-import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHeader, Select, Table, Td } from '../../components/ui';
+import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHeader, Select, Table, Td, Textarea } from '../../components/ui';
 import { api, ApiError, openFile } from '../../lib/api';
 import { errMsg, formatQty } from '../../lib/format';
 import { useApi } from '../../lib/useApi';
@@ -174,7 +174,7 @@ export function ProductionOrderPage() {
         </>
       )}
 
-      {lot && <LotModal lot={lot} po={po} operators={ops.data?.filter((o) => o.active) ?? []} defectTypes={defects.data?.filter((d) => d.active) ?? []} canEdit={editable && po.status === 'RELEASED'} onClose={() => setLotId(null)} reload={res.reload} />}
+      {lot && <LotModal lot={lot} po={po} operators={ops.data?.filter((o) => o.active) ?? []} defectTypes={defects.data?.filter((d) => d.active) ?? []} canEdit={editable && po.status === 'RELEASED'} canUndo={can('production.approve') && po.status === 'RELEASED'} onClose={() => setLotId(null)} reload={res.reload} />}
 
       {modal === 'shortage' && (
         <ConfirmModal
@@ -226,23 +226,26 @@ function IssueModal({ po, onClose, onDone }: { po: PO; onClose: () => void; onDo
   );
 }
 
-function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }: {
-  lot: Lot; po: PO; operators: { id: string; name: string }[]; defectTypes: { id: string; name: string }[]; canEdit: boolean; onClose: () => void; reload: () => void;
+function LotModal({ lot, po, operators, defectTypes, canEdit, canUndo, onClose, reload }: {
+  lot: Lot; po: PO; operators: { id: string; name: string }[]; defectTypes: { id: string; name: string }[]; canEdit: boolean; canUndo: boolean; onClose: () => void; reload: () => void;
 }) {
   const [start, setStart] = useState({ stageId: '', quantity: '', operatorId: '' });
   const [supplier, setSupplier] = useState<Opt | null>(null);
   const [finishing, setFinishing] = useState<Log | null>(null);
   const [error, setError] = useState('');
   const [quick, setQuick] = useState(false);
+  const [undoing, setUndoing] = useState<Log | null>(null);
   // Percurso do lote (as etapas que o lote atravessa).
   const route = po.stages.filter((s) => lot.flow.some((f) => f.stageId === s.id));
-  const stage = route.find((s) => s.id === start.stageId);
-  const avail = lot.flow.find((f) => f.stageId === start.stageId)?.available ?? 0;
+  // Sem escolha: a primeira etapa com peças disponíveis.
+  const stageId = start.stageId || route.find((s) => lot.flow.find((f) => f.stageId === s.id)?.available)?.id || '';
+  const stage = route.find((s) => s.id === stageId);
+  const avail = lot.flow.find((f) => f.stageId === stageId)?.available ?? 0;
 
   const doStart = async (e: FormEvent) => {
     e.preventDefault();
     try {
-      await api('/production/logs', { method: 'POST', body: { lotId: lot.id, stageId: start.stageId, quantity: Number(start.quantity || avail), operatorId: start.operatorId || null, supplierId: supplier?.id ?? null } });
+      await api('/production/logs', { method: 'POST', body: { lotId: lot.id, stageId, quantity: Number(start.quantity || avail), operatorId: start.operatorId || null, supplierId: supplier?.id ?? null } });
       setStart({ stageId: '', quantity: '', operatorId: '' });
       setSupplier(null);
       setError('');
@@ -285,13 +288,16 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
                   {l.finishedAt ? <span className="text-slate-500"> → {l.qtyDone} ok{l.qtyRejected ? `, ${l.qtyRejected} rej.` : ''}{l.qtyRework ? `, ${l.qtyRework} retrab.` : ''}{l.cost ? `, ${formatKz(l.cost)}` : ''} · {formatDateTime(l.finishedAt)}</span> : <Badge tone="amber">em curso desde {formatDateTime(l.startedAt)}</Badge>}
                   {l.defects.length > 0 && <span className="text-xs text-red-600"> ({l.defects.map((d) => `${d.defectType.name} ×${d.quantity}`).join(', ')})</span>}
                 </span>
-                {!l.finishedAt && canEdit && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setFinishing(l)}>Concluir</Button>}
+                <span className="flex gap-1">
+                  {!l.finishedAt && canEdit && <Button variant="secondary" className="px-2 py-1 text-xs" onClick={() => setFinishing(l)}>Concluir</Button>}
+                  {canUndo && <Button variant="secondary" className="px-2 py-1 text-xs text-red-700" onClick={() => setUndoing(l)}>Anular</Button>}
+                </span>
               </li>
             ))}
           </ul>
         </div>
         {canEdit && lot.status === 'OPEN' && (
-          <button type="button" className="text-sm text-brand-600 hover:underline" onClick={() => setQuick(!quick)}>{quick ? '← Iniciar uma etapa' : 'Registo rápido: várias etapas já feitas →'}</button>
+          <button type="button" className="text-sm text-brand-600 hover:underline" onClick={() => setQuick(!quick)}>{quick ? '← Iniciar uma etapa' : 'Marcar etapas já concluídas (trabalho já terminado) →'}</button>
         )}
         {canEdit && quick && <QuickForm lot={lot} route={route} operators={operators} onDone={() => { setQuick(false); reload(); }} />}
         {canEdit && !quick && (
@@ -300,7 +306,7 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
             <Alert>{error}</Alert>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Etapa">
-                <Select required value={start.stageId} onChange={(e) => setStart({ ...start, stageId: e.target.value })}>
+                <Select required value={stageId} onChange={(e) => setStart({ ...start, stageId: e.target.value })}>
                   <option value="">-</option>
                   {route.map((s) => {
                     const a = lot.flow.find((f) => f.stageId === s.id)!.available;
@@ -321,9 +327,49 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
               )}
             </div>
             {stage && <p className="text-xs text-slate-500">{STAGE_TYPE[stage.type]}{stage.type === 'EXTERNAL' && ' - iniciar = envio; concluir = retorno com custo.'}</p>}
-            <Button type="submit" disabled={!start.stageId}>Iniciar</Button>
+            <Button type="submit" disabled={!stageId || !avail}>Iniciar</Button>
           </form>
         )}
+      </div>
+      {undoing && <UndoModal log={undoing} onClose={() => setUndoing(null)} onDone={() => { setUndoing(null); reload(); }} />}
+    </Modal>
+  );
+}
+
+/** Anular um registo (engano): remover, ou reabrir um concluído (volta a "em curso"). */
+function UndoModal({ log, onClose, onDone }: { log: Log; onClose: () => void; onDone: () => void }) {
+  const [reason, setReason] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const go = async (reopen: boolean) => {
+    if (reason.trim().length < 3) return setError('Indique o motivo');
+    setBusy(true);
+    try {
+      await api(`/production/logs/${log.id}/undo`, { method: 'POST', body: { reason, reopen } });
+      onDone();
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const who = log.operator?.name ?? log.supplier?.name ?? 'sem operador';
+  return (
+    <Modal open title={`Anular registo - ${log.stage.name}`} onClose={onClose}>
+      <div className="space-y-3 text-sm">
+        <Alert>{error}</Alert>
+        <p>{log.stage.name} · {who} · {log.qtyIn} pç{log.finishedAt ? ` → ${log.qtyDone} ok · ${formatDateTime(log.finishedAt)}` : ' · em curso'}</p>
+        <ul className="list-disc space-y-1 pl-5 text-xs text-slate-600">
+          <li><b>Remover</b>: a etapa não foi feita; as peças voltam a ficar disponíveis para ela.</li>
+          {log.finishedAt && <li><b>Reabrir</b>: a etapa está a ser feita mas não terminou; fica em curso com {who}.</li>}
+          <li>Anule de trás para a frente: uma etapa cujas peças já seguiram não pode ser anulada.</li>
+        </ul>
+        <Field label="Motivo"><Textarea required value={reason} onChange={(e) => setReason(e.target.value)} autoFocus /></Field>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button type="button" variant="secondary" onClick={onClose}>Cancelar</Button>
+          {log.finishedAt && <Button type="button" variant="secondary" disabled={busy} onClick={() => go(true)}>Reabrir (fica em curso)</Button>}
+          <Button type="button" variant="danger" disabled={busy} onClick={() => go(false)}>Remover registo</Button>
+        </div>
       </div>
     </Modal>
   );
@@ -332,15 +378,20 @@ function LotModal({ lot, po, operators, defectTypes, canEdit, onClose, reload }:
 /** Registo rápido: várias etapas do percurso já feitas, cada uma com o seu operador (ou fornecedor). */
 function QuickForm({ lot, route, operators, onDone }: { lot: Lot; route: StageInfo[]; operators: { id: string; name: string }[]; onDone: () => void }) {
   type Step = { on: boolean; operatorId: string; supplier: Opt | null; cost: number };
-  const [steps, setSteps] = useState<Record<string, Step>>(() => Object.fromEntries(route.map((s) => [s.id, { on: !!lot.flow.find((f) => f.stageId === s.id)?.available, operatorId: '', supplier: null, cost: 0 }])));
+  // Pré-marca da primeira etapa com peças disponíveis até ao fim do percurso; desmarca-se o que ainda não foi feito.
+  const from = route.findIndex((s) => lot.flow.find((f) => f.stageId === s.id)?.available);
+  const [steps, setSteps] = useState<Record<string, Step>>(() => Object.fromEntries(route.map((s, i) => [s.id, { on: from >= 0 && i >= from, operatorId: '', supplier: null, cost: 0 }])));
+  const [confirming, setConfirming] = useState(false);
   const first = route.find((s) => steps[s.id].on);
   const max = first ? lot.flow.find((f) => f.stageId === first.id)!.available : 0;
   const [qty, setQty] = useState('');
   const [error, setError] = useState('');
   const set = (id: string, d: Partial<Step>) => setSteps({ ...steps, [id]: { ...steps[id], ...d } });
 
+  const chosen = route.filter((s) => steps[s.id].on);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
+    if (!confirming) return setConfirming(true);
     try {
       await api(`/production/lots/${lot.id}/quick`, {
         method: 'POST',
@@ -349,12 +400,23 @@ function QuickForm({ lot, route, operators, onDone }: { lot: Lot; route: StageIn
       onDone();
     } catch (err) {
       setError(errMsg(err));
+      setConfirming(false);
     }
   };
+  if (confirming) {
+    return (
+      <form onSubmit={submit} className="space-y-3 rounded-lg border border-amber-300 bg-amber-50 p-3">
+        <h4 className="text-sm font-semibold">Confirmar etapas concluídas</h4>
+        <p className="text-sm">Vai registar como <b>CONCLUÍDAS</b> {Number(qty || max)} peça(s) em: <b>{chosen.map((s) => s.name).join(', ')}</b>.</p>
+        <p className="text-xs text-slate-600">As peças passam para a etapa seguinte e o trabalho conta para o pagamento à peça.</p>
+        <div className="flex gap-2"><Button type="button" variant="secondary" onClick={() => setConfirming(false)}>Voltar</Button><Button type="submit">Confirmar</Button></div>
+      </form>
+    );
+  }
   return (
     <form onSubmit={submit} className="space-y-3 rounded-lg bg-slate-50 p-3">
-      <h4 className="text-sm font-semibold">Registo rápido</h4>
-      <p className="text-xs text-slate-500">Marca as etapas já feitas: ficam registadas como iniciadas e concluídas, pela ordem, com a mesma quantidade.</p>
+      <h4 className="text-sm font-semibold">Marcar etapas já concluídas</h4>
+      <p className="rounded-md border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">Use só para trabalho <b>já terminado</b>: cada etapa marcada fica registada como iniciada e concluída. Para começar uma etapa, use «Iniciar etapa».</p>
       <Alert>{error}</Alert>
       <Field label={`Quantidade (máx. ${max})`}><Input type="number" min={1} max={max} placeholder={String(max)} value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
       <div className="space-y-2">
@@ -373,7 +435,7 @@ function QuickForm({ lot, route, operators, onDone }: { lot: Lot; route: StageIn
           </div>
         ))}
       </div>
-      <Button type="submit" disabled={!first || !max}>Registar</Button>
+      <Button type="submit" disabled={!first || !max}>Continuar</Button>
     </form>
   );
 }
