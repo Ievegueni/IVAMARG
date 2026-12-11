@@ -167,6 +167,7 @@ export async function releasePO(ctx: Ctx, id: string, force: boolean) {
       title: `Material insuficiente para ${po.number}`,
       body: short.map((s) => `${s.code}: faltam ${s.shortage} ${s.unit}`).join(' · '),
       link: `/producao/ops/${id}`,
+      replaces: `Material insuficiente para ${po.number}`,
     });
     if (!force) throw new AppError(409, 'SHORTAGE', 'Material insuficiente. Pode libertar na mesma (reserva o disponível) ou aguardar compra.', short);
   }

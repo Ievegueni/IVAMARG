@@ -68,7 +68,7 @@ export async function birthdayGreetings(today: Date) {
   const [template, company] = await Promise.all([getSetting('hr.birthdayMessage', ''), getSetting('company.name', 'Ivamarg')]);
   let sent = 0;
   if (template) for (const e of people) if (await messageEmployee(e, renderTemplate(template, { nome: e.name, primeiro_nome: e.name.split(' ')[0], empresa: company }), `Feliz aniversário, ${e.name}!`)) sent++;
-  await notify(await hrUsers('hr.view'), { title: `🎂 Hoje faz anos: ${people.map((e) => e.name).join(', ')}`, body: template ? `Mensagem de parabéns enviada a ${sent} de ${people.length}.` : 'Mensagem automática desligada (backoffice: RH - mensagem de aniversário).', link: '/rh/trabalhadores' });
+  await notify(await hrUsers('hr.view'), { title: `🎂 Hoje faz anos: ${people.map((e) => e.name).join(', ')}`, body: template ? `Mensagem de parabéns enviada a ${sent} de ${people.length}.` : 'Mensagem automática desligada (backoffice: RH - mensagem de aniversário).', link: '/rh/trabalhadores', replaces: 'Hoje faz anos' });
   return { sent, birthdays: people.length };
 }
 
@@ -99,7 +99,7 @@ export async function salaryAlert(today: Date) {
     const unpaid = run?.payslips.filter((p) => p.paid < p.net) ?? [];
     const title = daysTo > 0 ? `Salários de ${period}: pagamento até ${formatDate(payDate)}` : daysTo === 0 ? `Salários de ${period}: pagamento hoje` : `🔴 Salários de ${period} em atraso há ${-daysTo} dias`;
     const body = !run ? 'A folha ainda não foi gerada.' : run.status === 'DRAFT' ? 'A folha está em rascunho (por aprovar).' : `Em falta ${formatKz(unpaid.reduce((s, p) => s + p.net - p.paid, 0))} a ${unpaid.length} trabalhador(es).`;
-    await notify(await hrUsers('hr.approve', 'finance.viewAll'), { title, body, link: run ? `/rh/salarios/${run.id}` : '/rh/salarios' });
+    await notify(await hrUsers('hr.approve', 'finance.viewAll'), { title, body, link: run ? `/rh/salarios/${run.id}` : '/rh/salarios', replaces: `Salários de ${period}` });
     alerts++;
   }
   return { alerts };

@@ -29,6 +29,7 @@ export async function minStockAlert() {
     title: `Stock mínimo: ${low.length} artigo(s) abaixo do mínimo`,
     body: low.slice(0, 10).map(({ i, available }) => `${i.code} ${available.toString()}/${i.minStock.toString()} ${i.unit}`).join(' · '),
     link: '/stock?belowMin=1',
+    replaces: 'Stock mínimo:',
   });
   return { low: low.length };
 }
@@ -62,6 +63,7 @@ export async function documentsExpiryAlert(now = new Date()) {
       title: days <= 0 ? `Documento expirado: ${d.title}` : `Documento expira em ${days} dia(s): ${d.title}`,
       body: `${d.category.name} · validade ${d.expiresAt!.toISOString().slice(0, 10).split('-').reverse().join('/')}`,
       link: hrDoc ? `/rh/trabalhadores/${d.links[0].entityId}` : `/documentos?id=${d.id}`,
+      replaces: `: ${d.title}`,
     });
     await prisma.document.update({ where: { id: d.id }, data: { lastAlertDays: level } });
     await emitAutomation('DOCUMENT_EXPIRING', { documentId: d.id });
@@ -90,7 +92,7 @@ export async function taskReminders(now = new Date()) {
   });
   for (const t of tasks) {
     const late = t.dueAt! < now;
-    await notify([t.assigneeId], { title: late ? `Tarefa em atraso: ${t.title}` : `Tarefa a vencer: ${t.title}`, link: '/tarefas' });
+    await notify([t.assigneeId], { title: late ? `Tarefa em atraso: ${t.title}` : `Tarefa a vencer: ${t.title}`, link: '/tarefas', replaces: `: ${t.title}` });
     await prisma.task.update({ where: { id: t.id }, data: { remindedAt: now } });
     await emitAutomation('TASK_DUE', { taskId: t.id });
   }

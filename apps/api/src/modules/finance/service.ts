@@ -221,7 +221,7 @@ export async function payablesAlert(today: Date) {
   const to = await usersWithPermission('finance.viewAll');
   const line = (p: (typeof open)[number]) => `${p.supplier.name}: ${formatKz(p.amount - p.paid)} (${p.description})`;
   if (soon.length) await notify(to, { title: `${soon.length} pagamento(s) a fornecedores vencem em ${days} dia(s)`, body: soon.slice(0, 10).map(line).join(' · '), link: '/financeiro' });
-  if (late.length) await notify(to, { title: `🔴 ${late.length} pagamento(s) a fornecedores em atraso`, body: late.slice(0, 10).map(line).join(' · '), link: '/financeiro' });
+  if (late.length) await notify(to, { title: `🔴 ${late.length} pagamento(s) a fornecedores em atraso`, body: late.slice(0, 10).map(line).join(' · '), link: '/financeiro', replaces: 'pagamento(s) a fornecedores em atraso' });
   return { soon: soon.length, late: late.length };
 }
 
