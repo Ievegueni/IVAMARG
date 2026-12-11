@@ -9,6 +9,7 @@ import { NavLink, Outlet, useLocation } from 'react-router-dom';
 import { IdleLogout } from '../components/IdleLogout';
 import { NotificationBell } from '../components/NotificationBell';
 import { CallBar } from '../modules/communication/calls';
+import { markRead, splitLink, useNotifications } from '../lib/notifications';
 import { useApi } from '../lib/useApi';
 import { useAuth } from './auth';
 
@@ -111,6 +112,47 @@ const NAV: Group[] = [
 const KEY = 'ivamarg.sidebar.collapsed';
 const readCollapsed = () => { try { return localStorage.getItem(KEY) === '1'; } catch { return false; } };
 const matches = (path: string, to: string) => (to === '/' ? path === '/' : path === to || path.startsWith(`${to}/`));
+// Item do menu de um caminho = o de caminho mais longo que corresponde (ex.: /stock/compras/123 → Compras, não Artigos).
+const ALL_ITEMS = NAV.flatMap((g) => g.items ?? []);
+const itemOf = (path: string) => ALL_ITEMS.filter((i) => matches(path, i.to)).sort((a, b) => b.to.length - a.to.length)[0]?.to;
+
+/** Avisos por ler por item do menu (pelo link da notificação). */
+function useMenuCounts() {
+  const { pending } = useNotifications();
+  const counts: Record<string, number> = {};
+  for (const n of pending) {
+    const to = itemOf(splitLink(n.link).path);
+    if (to) counts[to] = (counts[to] ?? 0) + 1;
+  }
+  return counts;
+}
+
+const Count = ({ n, dot }: { n?: number; dot?: boolean }) =>
+  n ? (dot
+    ? <span className="absolute top-1 right-1 h-2 w-2 rounded-full bg-red-500" aria-label={`${n} novo(s)`} />
+    : <span className="shrink-0 rounded-full bg-red-500 px-1.5 text-[10px] leading-4 font-bold text-white" aria-label={`${n} novo(s)`}>{n > 99 ? '99+' : n}</span>)
+    : null;
+
+/**
+ * Abrir a página do aviso marca-o como visto: a própria página do link, ou a lista do item do menu
+ * (ex.: /stock/compras vê as compras novas). Links com ?tab= só no separador certo.
+ */
+function useMarkSeen() {
+  const { pathname, search } = useLocation();
+  const { pending, loaded } = useNotifications();
+  useEffect(() => {
+    if (!loaded) return;
+    const tab = new URLSearchParams(search).get('tab');
+    const ids = pending.filter((n) => {
+      const l = splitLink(n.link);
+      if (l.tab && l.tab !== tab) return false;
+      return l.path === pathname || (pathname !== '/' && itemOf(l.path) === pathname);
+    }).map((n) => n.id);
+    markRead(ids);
+    // Só ao mudar de página (ou na 1.ª carga): avisos que chegam com a página aberta ficam visíveis.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pathname, search, loaded]);
+}
 
 function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: boolean; onToggle?: () => void; onNavigate?: () => void; bell?: boolean }) {
   const { user, logout, can } = useAuth();
@@ -125,6 +167,7 @@ function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: 
   const current = groups.find((g) => g.items?.some((i) => i.to === activeTo))?.key;
   const [open, setOpen] = useState<string | undefined>(current);
   useEffect(() => setOpen(current), [current]);
+  const counts = useMenuCounts();
 
   const linkCls = (active: boolean) =>
     `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-200 cursor-pointer ${active ? 'bg-blue-600 text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'}`;
@@ -151,13 +194,15 @@ function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: 
           const direct = g.to ?? (g.items!.length === 1 ? g.items![0].to : undefined);
           if (direct) {
             return (
-              <NavLink key={g.key} to={direct} end={direct === '/'} onClick={onNavigate} title={collapsed ? g.label : undefined} className={linkCls(active) + (collapsed ? ' justify-center' : '')}>
+              <NavLink key={g.key} to={direct} end={direct === '/'} onClick={onNavigate} title={collapsed ? g.label : undefined} className={linkCls(active) + (collapsed ? ' relative justify-center' : '')}>
                 <Icon size={18} className="shrink-0" aria-hidden />
-                {!collapsed && <span className="truncate">{g.label}</span>}
+                {!collapsed && <span className="flex-1 truncate">{g.label}</span>}
+                <Count n={counts[direct]} dot={collapsed} />
               </NavLink>
             );
           }
           const isOpen = open === g.key && !collapsed;
+          const total = g.items!.reduce((t, i) => t + (counts[i.to] ?? 0), 0);
           return (
             <div key={g.key}>
               <button
@@ -165,15 +210,17 @@ function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: 
                 title={collapsed ? g.label : undefined}
                 aria-expanded={isOpen}
                 onClick={() => (collapsed ? (onToggle?.(), setOpen(g.key)) : setOpen(isOpen ? undefined : g.key))}
-                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-200 cursor-pointer ${collapsed ? 'justify-center' : ''} ${active ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'} ${active && collapsed ? 'bg-blue-600' : ''}`}
+                className={`relative flex w-full items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors duration-200 cursor-pointer ${collapsed ? 'justify-center' : ''} ${active ? 'text-white' : 'text-slate-300 hover:bg-white/5 hover:text-white'} ${active && collapsed ? 'bg-blue-600' : ''}`}
               >
                 <Icon size={18} className={`shrink-0 ${active && !collapsed ? 'text-blue-400' : ''}`} aria-hidden />
                 {!collapsed && (
                   <>
                     <span className="flex-1 truncate text-left">{g.label}</span>
+                    {!isOpen && <Count n={total} />}
                     <ChevronDown size={16} className={`shrink-0 transition-transform duration-200 ${isOpen ? 'rotate-180' : ''}`} aria-hidden />
                   </>
                 )}
+                {collapsed && <Count n={total} dot />}
               </button>
               {isOpen && (
                 <div className="mt-1 mb-2 ml-5 space-y-0.5 border-l border-white/10 pl-3">
@@ -183,9 +230,10 @@ function Sidebar({ collapsed, onToggle, onNavigate, bell = true }: { collapsed: 
                       to={i.to}
                       onClick={onNavigate}
                       aria-current={i.to === activeTo ? 'page' : undefined}
-                      className={`block rounded-md px-3 py-1.5 text-[13px] transition-colors duration-200 ${i.to === activeTo ? 'bg-blue-600 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
+                      className={`flex items-center gap-2 rounded-md px-3 py-1.5 text-[13px] transition-colors duration-200 ${i.to === activeTo ? 'bg-blue-600 font-medium text-white' : 'text-slate-400 hover:bg-white/5 hover:text-white'}`}
                     >
-                      {i.label}
+                      <span className="flex-1 truncate">{i.label}</span>
+                      <Count n={counts[i.to]} />
                     </NavLink>
                   ))}
                 </div>
@@ -227,6 +275,7 @@ export function Layout() {
   const [collapsed, setCollapsed] = useState(readCollapsed);
   const [mobileOpen, setMobileOpen] = useState(false);
   const { user } = useAuth();
+  useMarkSeen();
   const toggle = () => {
     setCollapsed((c) => {
       try { localStorage.setItem(KEY, c ? '0' : '1'); } catch { /* preferência não guardada */ }

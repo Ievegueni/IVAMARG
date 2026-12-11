@@ -136,7 +136,7 @@ export function Modal({ open, title, onClose, children, wide }: { open: boolean;
 
 export const Textarea = (p: React.TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea rows={3} {...p} className={cx(inputCls, p.className)} />;
 
-export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; onChange: (v: T) => void; tabs: [T, string][] }) {
+export function Tabs<T extends string>({ value, onChange, tabs, counts }: { value: T; onChange: (v: T) => void; tabs: [T, string][]; counts?: Record<string, number> }) {
   return (
     <div className="no-scrollbar mb-5 inline-flex max-w-full gap-1 overflow-x-auto rounded-lg bg-slate-200/60 p-1" role="tablist">
       {tabs.map(([k, label]) => (
@@ -148,6 +148,7 @@ export function Tabs<T extends string>({ value, onChange, tabs }: { value: T; on
           className={cx('cursor-pointer rounded-md px-3.5 py-1.5 text-sm whitespace-nowrap transition-colors duration-200', value === k ? 'bg-white font-medium text-slate-900 shadow-sm' : 'text-slate-600 hover:text-slate-900')}
         >
           {label}
+          {!!counts?.[k] && <span className="ml-1.5 rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white" aria-label={`${counts[k]} novo(s)`}>{counts[k]}</span>}
         </button>
       ))}
     </div>

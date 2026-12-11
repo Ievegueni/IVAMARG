@@ -8,6 +8,7 @@ import { Alert, Badge, Button, Card, ConfirmModal, Field, Input, Modal, PageHead
 import { api, toQuery } from '../../lib/api';
 import { errMsg, localDate, monthStartDate } from '../../lib/format';
 import { useBusinessLines, useUserOptions } from '../../lib/options';
+import { useTabCounts } from '../../lib/notifications';
 import { useApi, type Page } from '../../lib/useApi';
 import { Budget, Investments } from './PlanningTabs';
 
@@ -17,7 +18,8 @@ const tone = (s: Rec['status']) => (s === 'PAID' ? 'green' : s === 'OVERDUE' ? '
 
 export function FinancePage() {
   const { can } = useAuth();
-  const [params] = useSearchParams();
+  const [params, setParams] = useSearchParams();
+  const counts = useTabCounts('/financeiro');
   const tabs = ([
     can('finance.viewAll') && ['dash', 'Painel'],
     ['receivables', 'Contas a receber'],
@@ -36,7 +38,8 @@ export function FinancePage() {
   return (
     <>
       <PageHeader title="Financeiro" />
-      <Tabs value={tab} onChange={setTab} tabs={tabs} />
+      {/* Separador no URL: abrir o separador marca os seus avisos como vistos (Layout). */}
+      <Tabs value={tab} onChange={(t) => setParams({ tab: t }, { replace: true })} tabs={tabs} counts={counts} />
       {tab === 'dash' && <FinanceDash />}
       {tab === 'receivables' && <Receivables initialStatus={params.get('status') ?? 'OPEN_ALL'} />}
       {tab === 'payables' && <Payables key="SUPPLIER" kind="SUPPLIER" />}

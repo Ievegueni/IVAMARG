@@ -3,26 +3,16 @@ import { useEffect, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { api } from '../lib/api';
-
-type N = { id: string; title: string; body: string | null; link: string | null; readAt: string | null; createdAt: string };
+import { loadNotifications as load, markRead, useNotifications, type N } from '../lib/notifications';
 
 export function NotificationBell({ align = 'left' }: { align?: 'left' | 'right' | 'side' }) {
-  const [data, setData] = useState<{ items: N[]; unread: number }>({ items: [], unread: 0 });
+  const data = useNotifications();
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const load = () => api<typeof data>('/notifications').then(setData).catch(() => {});
-
-  useEffect(() => {
-    load();
-    // ponytail: polling a cada minuto; trocar por SSE/websocket se for preciso tempo real.
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
-  }, []);
 
   const openItem = async (n: N) => {
-    if (!n.readAt) await api(`/notifications/${n.id}/read`, { method: 'POST' });
+    if (!n.readAt) await markRead([n.id]);
     setOpen(false);
-    load();
     if (n.link) navigate(n.link);
   };
 

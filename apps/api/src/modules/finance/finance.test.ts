@@ -222,6 +222,13 @@ describe('despesas fixas, investimentos e previsão anual', () => {
     expect(inv.schedule).toHaveLength(13);
     expect(inv.toPay).toBe(12_200_000 + inv.interest);
     expect(inv.interest).toBeGreaterThan(0);
+    // Aviso no separador Investimentos a quem vê tudo, excepto a quem lançou.
+    const pend = (await admin.call('GET', '/notifications')).body.pending as { id: string; link: string }[];
+    const n = pend.find((p) => p.link === '/financeiro?tab=investments');
+    expect(n).toBeDefined();
+    expect(await prisma.notification.count({ where: { userId: fin.user.id, link: '/financeiro?tab=investments' } })).toBe(0);
+    await admin.call('POST', '/notifications/read', { ids: [n!.id] });
+    expect((await admin.call('GET', '/notifications')).body.pending.some((p: { id: string }) => p.id === n!.id)).toBe(false);
 
     const planned = (await fin.call('GET', '/finance/investment-plan?year=2027')).body.rows.find((r: { id: string }) => r.id === inv.id);
     expect(planned.months[2]).toBe(200_000); // entrada em Março
